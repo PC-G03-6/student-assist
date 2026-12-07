@@ -4,18 +4,13 @@ import { Bus, MapPin, Map as MapIcon, Navigation } from 'lucide-vue-next'
 import AppBadge from '../components/ui/AppBadge.vue'
 import AppCard from '../components/ui/AppCard.vue'
 import AppChip from '../components/ui/AppChip.vue'
+import { demoBuses, demoLines, DEMO_NEXT_CLASS } from '../data/demoData'
 
 const selectedLine = ref('all')
 
-const lines = ['all', '24B', '25', '4']
-
-// Date ilustrative pentru wireframe. Liniile, directiile si timpii reali
-// vor veni din Tranzy API + GTFS CTP (vezi docs/tranzy-spike.md).
-const mockBuses = [
-  { line: '24B', dest: 'Spre Polus / Vivo', stop: 'Memorandumului Sud', eta: '3 min', isLive: true },
-  { line: '25', dest: 'Spre Bucium (Manastur)', stop: 'Memorandumului Sud', eta: '7 min', isLive: true },
-  { line: '4', dest: 'Spre Gara', stop: 'Piata Unirii', eta: '12 min', isLive: false },
-]
+const lines = demoLines
+const mockBuses = demoBuses
+const nextClass = DEMO_NEXT_CLASS
 
 const visibleBuses = computed(() =>
   selectedLine.value === 'all'
@@ -78,7 +73,7 @@ const visibleBuses = computed(() =>
       </div>
     </div>
 
-    <!-- Ruta recomandata spre urmatorul curs (curs real din seed, grupa 231) -->
+    <!-- Ruta recomandata spre urmatorul curs (Marti 12:00, grupa 231, vezi docs/demo.md) -->
     <AppCard accent="primary" class="route-card">
       <div class="route-header">
         <div class="route-icon">
@@ -86,24 +81,24 @@ const visibleBuses = computed(() =>
         </div>
         <div class="route-title-box">
           <span class="route-label">Ruta recomandata spre curs</span>
-          <h4 class="route-event">Laborator • L320, Campus FSEGA (10:00)</h4>
+          <h4 class="route-event">{{ nextClass.label }}</h4>
         </div>
       </div>
 
       <div class="journey-timeline">
         <div class="timeline-step">
           <span class="step-dot" />
-          <span class="step-time">09:30</span>
+          <span class="step-time">11:30</span>
           <span class="step-desc">Pe jos spre <strong>Statia Memorandumului</strong> (4 min)</span>
         </div>
         <div class="timeline-step">
           <span class="step-dot bus" />
-          <span class="step-time">09:34</span>
+          <span class="step-time">11:34</span>
           <span class="step-desc">Autobuzul <strong>24B</strong></span>
         </div>
         <div class="timeline-step">
           <span class="step-dot finish" />
-          <span class="step-time">09:51</span>
+          <span class="step-time">11:51</span>
           <span class="step-desc">Sosire <strong>FSEGA</strong> (cu 9 min inainte)</span>
         </div>
       </div>
