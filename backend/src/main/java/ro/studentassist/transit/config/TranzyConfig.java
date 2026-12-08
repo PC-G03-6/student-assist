@@ -12,7 +12,7 @@ import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.web.client.RestClient;
 
 @Configuration
-@EnableConfigurationProperties(TranzyProperties.class)
+@EnableConfigurationProperties({ TranzyProperties.class, GtfsProperties.class })
 public class TranzyConfig {
 
     /** Builds the HTTP client that calls Tranzy with the API key and agency headers on every request. */

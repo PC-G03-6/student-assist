@@ -6,21 +6,7 @@ import AppCard from '../components/ui/AppCard.vue'
 import AppChip from '../components/ui/AppChip.vue'
 import AppSegmented from '../components/ui/AppSegmented.vue'
 
-type EventType = 'course' | 'seminar' | 'lab'
-type Frequency = 'all' | 'week1' | 'week2'
-
-interface ClassEvent {
-  id: number
-  day: string
-  time: string
-  type: EventType
-  typeLabel: string
-  subject: string
-  room: string
-  building: string
-  teacher: string
-  frequency: Frequency
-}
+import { demoClasses as mockClasses, DEMO_GROUP, type Frequency } from '../data/demoData'
 
 const days = ['Luni', 'Marti', 'Miercuri', 'Joi', 'Vineri']
 
@@ -43,83 +29,6 @@ const frequencyLabels: Record<Frequency, string> = {
   week1: 'Sapt. 1',
   week2: 'Sapt. 2',
 }
-
-// Subset de evenimente reale pentru grupa 231, extrase din
-// backend/src/main/resources/seed/schedule-seed.json (fara diacritice)
-const mockClasses: ClassEvent[] = [
-  {
-    id: 1,
-    day: 'Luni',
-    time: '08:00 - 10:00',
-    type: 'course',
-    typeLabel: 'Curs',
-    subject: 'Instruire asistata de calculator',
-    room: 'DPPD-205',
-    building: 'Campus UBB',
-    teacher: 'Lect. MAIER Mariana',
-    frequency: 'week2',
-  },
-  {
-    id: 2,
-    day: 'Luni',
-    time: '10:00 - 12:00',
-    type: 'lab',
-    typeLabel: 'Laborator',
-    subject: 'Aplicatii ale geometriei in informatica',
-    room: 'L320',
-    building: 'Campus FSEGA',
-    teacher: 'Drd. ARON Mihai Alexandru',
-    frequency: 'week2',
-  },
-  {
-    id: 3,
-    day: 'Luni',
-    time: '12:00 - 15:00',
-    type: 'seminar',
-    typeLabel: 'Seminar',
-    subject: 'Practica pedagogica observativa',
-    room: 'DPPD-205',
-    building: 'Campus UBB',
-    teacher: 'Lect. MAIER Mariana',
-    frequency: 'all',
-  },
-  {
-    id: 4,
-    day: 'Luni',
-    time: '16:00 - 18:00',
-    type: 'course',
-    typeLabel: 'Curs',
-    subject: 'Programare paralela si distribuita',
-    room: '2/I',
-    building: 'Cladirea Centrala UBB',
-    teacher: 'Conf. NICULESCU Virginia',
-    frequency: 'all',
-  },
-  {
-    id: 5,
-    day: 'Luni',
-    time: '18:00 - 20:00',
-    type: 'lab',
-    typeLabel: 'Laborator',
-    subject: 'Principiile implementarii orientate spre performanta',
-    room: 'MOS-S16',
-    building: 'Cladirea Centrala UBB',
-    teacher: 'C.d.asociat MAJA Ovidiu',
-    frequency: 'week1',
-  },
-  {
-    id: 6,
-    day: 'Marti',
-    time: '08:00 - 10:00',
-    type: 'lab',
-    typeLabel: 'Laborator',
-    subject: 'Arhitectura aplicatiilor cloud',
-    room: 'L439',
-    building: 'Campus FSEGA',
-    teacher: 'C.d.asociat GABUDEAN Calin',
-    frequency: 'week1',
-  },
-]
 
 // Filtrare dupa zi si saptamana (orele saptamanale apar mereu)
 const visibleClasses = computed(() =>
@@ -144,8 +53,8 @@ const summaryText = computed(() => {
     <header class="page-header">
       <div class="header-top">
         <div>
-          <h1 class="main-title">Orar • Grupa 231</h1>
-          <p class="subtitle">Informatica Romana • Anul 3</p>
+          <h1 class="main-title">{{ DEMO_GROUP.label }}</h1>
+          <p class="subtitle">{{ DEMO_GROUP.specialization }}</p>
         </div>
         <AppSegmented v-model="selectedWeek" :options="weekOptions" />
       </div>
