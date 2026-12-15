@@ -1,12 +1,17 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import {
   ArrowRight,
   Building2,
   Bus,
+  Clock,
+  Compass,
   Footprints,
+  GraduationCap,
   MapPin,
   Search,
+  Sparkles,
   X,
 } from 'lucide-vue-next'
 import TransitMap from '../components/map/TransitMap.vue'
@@ -18,9 +23,20 @@ import type {
   TransitStop,
   UserLocation,
 } from '../types/transit'
+import type { FacultyPoi, StudentSpot } from '../types/community'
 import { transitService } from '../services/transitService'
+import { DEMO_ORIGINS } from '../data/demoData'
+import { MOCK_FACULTY_POIS } from '../data/mockAppData'
+import { useScheduleStore } from '../stores/scheduleStore'
+import { useSpotsStore } from '../stores/spotsStore'
+
+const route = useRoute()
+const scheduleStore = useScheduleStore()
+const spotsStore = useSpotsStore()
 
 const selectedLine = ref('all')
+const showFacultyPois = ref(true)
+const showStudentSpots = ref(false)
 
 // Cautare & Destinatie
 const searchQuery = ref('')
@@ -89,13 +105,70 @@ function resolveLineColor(_lineName?: string): string {
   return '#7c3aed'
 }
 
+async function performDestinationSearch(rawQuery: string): Promise<DestinationItem[]> {
+  const baseResults = await transitService.searchDestinations(rawQuery)
+  const q = rawQuery.trim().toLowerCase()
+
+  const existingBuildingIds = new Set(
+    baseResults.filter((r) => r.buildingId != null).map((r) => r.buildingId!),
+  )
+
+  const poiResults: DestinationItem[] = scheduleStore.facultyPois
+    .filter((p) => {
+      if (p.buildingId && existingBuildingIds.has(p.buildingId)) return false
+      if (!q) return p.category !== 'building'
+      return (
+        p.name.toLowerCase().includes(q) ||
+        p.shortName.toLowerCase().includes(q) ||
+        p.categoryLabel.toLowerCase().includes(q) ||
+        p.address.toLowerCase().includes(q)
+      )
+    })
+    .slice(0, 4)
+    .map((p) => ({
+      id: p.id,
+      type: 'poi',
+      title: p.name,
+      subtitle: `${p.categoryLabel} • ${p.address}`,
+      latitude: p.latitude,
+      longitude: p.longitude,
+      buildingId: p.buildingId,
+      address: p.address,
+      poiCategory: p.categoryLabel,
+    }))
+
+  const spotResults: DestinationItem[] = spotsStore.spots
+    .filter((s) => {
+      if (!q) return false
+      return (
+        s.name.toLowerCase().includes(q) ||
+        s.neighborhood.toLowerCase().includes(q) ||
+        s.categoryLabel.toLowerCase().includes(q) ||
+        s.tags.some((t) => t.toLowerCase().includes(q))
+      )
+    })
+    .slice(0, 4)
+    .map((s) => ({
+      id: s.id,
+      type: 'spot',
+      title: s.name,
+      subtitle: `${s.categoryLabel} • ${s.neighborhood} (${s.priceLevel})`,
+      latitude: s.latitude,
+      longitude: s.longitude,
+      spotId: s.id,
+      address: s.address,
+    }))
+
+  return [...baseResults, ...poiResults, ...spotResults].slice(0, 12)
+}
+
 async function onSearchInput() {
-  searchResults.value = await transitService.searchDestinations(searchQuery.value)
+  searchResults.value = await performDestinationSearch(searchQuery.value)
 }
 
 async function onSearchFocus() {
   isSearchFocused.value = true
-  searchResults.value = await transitService.searchDestinations(searchQuery.value)
+  searchResults.value = await performDestinationSearch(searchQuery.value)
 }
 
 function handleLocationStateChange(state: 'requesting' | 'active' | 'denied' | 'unavailable') {
@@ -351,6 +424,130 @@ function handleStopSelect(stop: TransitStop) {
   })
 }
 
+function handlePoiSelect(poi: FacultyPoi) {
+  handleSelectDestination({
+    id: poi.id,
+    type: poi.buildingId ? 'building' : 'poi',
+    title: poi.name,
+    subtitle: `${poi.categoryLabel} • ${poi.address}`,
+    latitude: poi.latitude,
+    longitude: poi.longitude,
+    buildingId: poi.buildingId,
+    address: poi.address,
+    poiCategory: poi.categoryLabel,
+  })
+}
+
+function handleSpotSelect(spot: StudentSpot) {
+  showStudentSpots.value = true
+  handleSelectDestination({
+    id: spot.id,
+    type: 'spot',
+    title: spot.name,
+    subtitle: `${spot.categoryLabel} • ${spot.address}`,
+    latitude: spot.latitude,
+    longitude: spot.longitude,
+    spotId: spot.id,
+    address: spot.address,
+  })
+}
+
+function routeToNextClass() {
+  const rec = scheduleStore.nextClassRecommendation
+  if (!rec) return
+  if (rec.buildingPoi) {
+    handlePoiSelect(rec.buildingPoi)
+    return
+  }
+  const fallback = MOCK_FACULTY_POIS.find(
+    (p) => p.category === 'building' && p.name.toLowerCase() === rec.classEvent.building.toLowerCase(),
+  )
+  if (fallback) {
+    handlePoiSelect(fallback)
+  }
+}
+
+function useDemoLocation() {
+  transitMapRef.value?.setDemoLocation(
+    DEMO_ORIGINS.hasdeu.latitude,
+    DEMO_ORIGINS.hasdeu.longitude,
+  )
+}
+
+const matchingNextClass = computed(() => {
+  const rec = scheduleStore.nextClassRecommendation
+  const dest = selectedDestination.value
+  if (!rec || !dest) return null
+  if (
+    (rec.buildingPoi?.buildingId && dest.buildingId === rec.buildingPoi.buildingId) ||
+    dest.title.toLowerCase().includes(rec.classEvent.building.toLowerCase())
+  ) {
+    return rec
+  }
+  return null
+})
+
+async function applyRouteQuery() {
+  const buildingParam = typeof route.query.building === 'string' ? route.query.building : ''
+  const spotParam = typeof route.query.spotId === 'string' ? route.query.spotId : ''
+  const latParam = typeof route.query.lat === 'string' ? Number(route.query.lat) : NaN
+  const lonParam = typeof route.query.lon === 'string' ? Number(route.query.lon) : NaN
+  const titleParam = typeof route.query.title === 'string' ? route.query.title : ''
+
+  if (spotParam) {
+    const spot = spotsStore.getSpotById(spotParam) ?? (await spotsStore.fetchSpotById(spotParam))
+    if (spot) {
+      await handleSelectDestination({
+        id: spot.id,
+        type: 'spot',
+        title: spot.name,
+        subtitle: `${spot.categoryLabel} • ${spot.address}`,
+        latitude: spot.latitude,
+        longitude: spot.longitude,
+        spotId: spot.id,
+        address: spot.address,
+      })
+      showStudentSpots.value = true
+      return
+    }
+  }
+
+  if (buildingParam) {
+    const q = buildingParam.toLowerCase()
+    const poi = MOCK_FACULTY_POIS.find(
+      (p) =>
+        p.buildingCode?.toLowerCase() === q ||
+        p.name.toLowerCase() === q ||
+        p.shortName.toLowerCase() === q,
+    )
+    if (poi) {
+      await handleSelectDestination({
+        id: poi.id,
+        type: poi.buildingId ? 'building' : 'poi',
+        title: poi.name,
+        subtitle: `${poi.categoryLabel} • ${poi.address}`,
+        latitude: poi.latitude,
+        longitude: poi.longitude,
+        buildingId: poi.buildingId,
+        address: poi.address,
+        poiCategory: poi.categoryLabel,
+      })
+      return
+    }
+  }
+
+  if (Number.isFinite(latParam) && Number.isFinite(lonParam)) {
+    await handleSelectDestination({
+      id: `custom-${latParam}-${lonParam}`,
+      type: 'poi',
+      title: titleParam || 'Destinatie selectata',
+      subtitle: 'Punct selectat pe harta',
+      latitude: latParam,
+      longitude: lonParam,
+    })
+  }
+}
+
 async function handleSelectDestination(dest: DestinationItem) {
   searchQuery.value = dest.title
   isSearchFocused.value = false
@@ -389,8 +586,17 @@ function clearDestination() {
 }
 
 onMounted(async () => {
-  searchResults.value = await transitService.searchDestinations('')
+  await spotsStore.ensureLoaded().catch(() => {})
+  searchResults.value = await performDestinationSearch('')
+  await applyRouteQuery()
 })
+
+watch(
+  () => route.query,
+  () => {
+    applyRouteQuery()
+  },
+)
 </script>
 
 <template>
@@ -402,9 +608,15 @@ onMounted(async () => {
       :destination="selectedDestination"
       :route-data="activeRouteData"
       :alternative-routes="alternativeRouteOverlays"
+      :faculty-pois="scheduleStore.facultyPois"
+      :show-faculty-pois="showFacultyPois"
+      :student-spots="spotsStore.spots"
+      :show-student-spots="showStudentSpots"
       @user-located="handleUserLocated"
       @location-state-change="handleLocationStateChange"
       @stop-select="handleStopSelect"
+      @poi-select="handlePoiSelect"
+      @spot-select="handleSpotSelect"
       @select-alternative="selectRouteOption"
     />
 
@@ -431,6 +643,41 @@ onMounted(async () => {
         </button>
       </div>
 
+      <!-- Pastile de straturi POI & Urmatorul curs -->
+      <div v-if="!isSearchFocused" class="map-layer-pills">
+        <button
+          type="button"
+          class="layer-pill"
+          :class="{ active: showFacultyPois }"
+          @click="showFacultyPois = !showFacultyPois"
+        >
+          <GraduationCap :size="13" :stroke-width="2.3" />
+          <span>POI {{ scheduleStore.currentFaculty.shortName }}</span>
+        </button>
+
+        <button
+          type="button"
+          class="layer-pill spot-pill"
+          :class="{ active: showStudentSpots }"
+          @click="showStudentSpots = !showStudentSpots"
+        >
+          <Sparkles :size="13" :stroke-width="2.3" />
+          <span>Locatii studenti</span>
+        </button>
+
+        <button
+          v-if="scheduleStore.nextClassRecommendation"
+          type="button"
+          class="layer-pill next-class-pill"
+          @click="routeToNextClass"
+        >
+          <Clock :size="13" :stroke-width="2.3" />
+          <span>
+            Urm. curs: {{ scheduleStore.nextClassRecommendation.buildingPoi?.shortName || scheduleStore.nextClassRecommendation.classEvent.building }}
+          </span>
+        </button>
+      </div>
+
       <!-- Banner cerere locatie reala cand accesul este blocat sau indisponibil -->
       <div
         v-if="!userCoords && !selectedDestination && (locationState === 'denied' || locationState === 'unavailable')"
@@ -451,13 +698,22 @@ onMounted(async () => {
             Verifica daca serviciul de localizare (GPS / Location Services) este activ pe dispozitiv, apoi reincearca.
           </span>
         </div>
-        <button
-          type="button"
-          class="location-prompt-btn"
-          @click="transitMapRef?.requestLocation()"
-        >
-          Reincearca
-        </button>
+        <div class="location-banner-actions">
+          <button
+            type="button"
+            class="location-prompt-btn"
+            @click="transitMapRef?.requestLocation()"
+          >
+            Reincearca
+          </button>
+          <button
+            type="button"
+            class="location-demo-btn"
+            @click="useDemoLocation"
+          >
+            Hasdeu (Demo)
+          </button>
+        </div>
       </div>
 
       <!-- Dropdown rezultate instantanee -->
@@ -479,6 +735,8 @@ onMounted(async () => {
             <span class="type-avatar" :class="item.type">
               <Building2 v-if="item.type === 'building'" :size="15" />
               <MapPin v-else-if="item.type === 'stop'" :size="15" />
+              <Compass v-else-if="item.type === 'poi'" :size="15" />
+              <Sparkles v-else-if="item.type === 'spot'" :size="15" />
               <Bus v-else :size="15" />
             </span>
             <div class="result-text">
@@ -501,6 +759,12 @@ onMounted(async () => {
             </span>
             <h3 class="sheet-dest-title">{{ selectedDestination.title }}</h3>
             <p class="sheet-dest-subtitle">{{ selectedDestination.subtitle }}</p>
+            <p v-if="matchingNextClass" class="next-class-inline-pill">
+              <Clock :size="12" :stroke-width="2.3" />
+              <span>
+                Urmatorul curs: {{ matchingNextClass.classEvent.subject }} ({{ matchingNextClass.classEvent.time }}) • Porneste la {{ matchingNextClass.leaveAtTime }}
+              </span>
+            </p>
           </div>
           <button type="button" class="sheet-dismiss-btn" title="Inchide ruta" @click="clearDestination">
             <X :size="18" :stroke-width="2.5" />
@@ -561,14 +825,23 @@ onMounted(async () => {
               }}
             </span>
           </div>
-          <button
-            v-if="locationState === 'denied' || locationState === 'unavailable'"
-            type="button"
-            class="location-prompt-btn"
-            @click="transitMapRef?.requestLocation()"
-          >
-            Reincearca
-          </button>
+          <div class="location-banner-actions">
+            <button
+              v-if="locationState === 'denied' || locationState === 'unavailable'"
+              type="button"
+              class="location-prompt-btn"
+              @click="transitMapRef?.requestLocation()"
+            >
+              Reincearca
+            </button>
+            <button
+              type="button"
+              class="location-demo-btn"
+              @click="useDemoLocation"
+            >
+              Foloseste Hasdeu (Demo)
+            </button>
+          </div>
         </div>
 
         <!-- Stare de incarcare initiala -->
@@ -821,6 +1094,91 @@ onMounted(async () => {
   background-color: #1d4ed8;
 }
 
+.location-banner-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.location-demo-btn {
+  flex-shrink: 0;
+  border: 1px solid #cbd5e1;
+  background-color: #ffffff;
+  color: #0f172a;
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 6px 10px;
+  border-radius: var(--radius-full);
+  cursor: pointer;
+}
+
+.location-demo-btn:hover {
+  background-color: #f1f5f9;
+}
+
+.map-layer-pills {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding-bottom: 2px;
+}
+
+.map-layer-pills::-webkit-scrollbar {
+  display: none;
+}
+
+.layer-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 11px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--color-border);
+  background: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(8px);
+  color: var(--color-text-secondary);
+  font-size: 0.73rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08);
+  flex-shrink: 0;
+}
+
+.layer-pill.active {
+  background: #eff6ff;
+  border-color: #93c5fd;
+  color: #1d4ed8;
+}
+
+.layer-pill.spot-pill.active {
+  background: #fff7ed;
+  border-color: #fdba74;
+  color: #c2410c;
+}
+
+.layer-pill.next-class-pill {
+  background: #f5f3ff;
+  border-color: #ddd6fe;
+  color: #6d28d9;
+}
+
+.next-class-inline-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin: 5px 0 0;
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  background: #f5f3ff;
+  color: #6d28d9;
+  font-size: 0.7rem;
+  font-weight: 700;
+}
+
 .location-waiting-row {
   gap: 10px;
 }
@@ -912,6 +1270,16 @@ onMounted(async () => {
 .type-avatar.line {
   background-color: #f5f3ff;
   color: #7c3aed;
+}
+
+.type-avatar.poi {
+  background-color: #ecfdf5;
+  color: #047857;
+}
+
+.type-avatar.spot {
+  background-color: #fff7ed;
+  color: #c2410c;
 }
 
 .result-text {

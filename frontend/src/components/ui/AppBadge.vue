@@ -1,6 +1,6 @@
 <script setup lang="ts">
 defineProps<{
-  variant?: 'course' | 'seminar' | 'lab' | 'bus' | 'live' | 'neutral'
+  variant?: 'course' | 'seminar' | 'lab' | 'bus' | 'live' | 'neutral' | 'spot' | 'social'
   dot?: boolean
 }>()
 </script>
@@ -69,6 +69,18 @@ defineProps<{
   background-color: var(--status-live-bg);
   color: var(--status-live-text);
   border-color: var(--badge-curs-border);
+}
+
+.spot {
+  background-color: var(--badge-spot-bg);
+  color: var(--badge-spot-text);
+  border-color: var(--badge-spot-border);
+}
+
+.social {
+  background-color: var(--badge-social-bg);
+  color: var(--badge-social-text);
+  border-color: var(--badge-social-border);
 }
 
 .live .badge-dot {

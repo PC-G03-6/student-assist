@@ -64,7 +64,7 @@ export interface UserLocation {
 
 export interface DestinationItem {
   id: string
-  type: 'building' | 'stop' | 'line'
+  type: 'building' | 'stop' | 'line' | 'poi' | 'spot'
   title: string
   subtitle: string
   latitude: number
@@ -73,6 +73,8 @@ export interface DestinationItem {
   stopId?: number
   lineName?: string
   address?: string
+  poiCategory?: string
+  spotId?: string
 }
 
 export interface RouteStopRef {

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 defineProps<{
   hoverable?: boolean
-  accent?: 'course' | 'seminar' | 'lab' | 'bus' | 'primary' | 'none'
+  accent?: 'course' | 'seminar' | 'lab' | 'bus' | 'primary' | 'spot' | 'social' | 'none'
 }>()
 </script>
 
@@ -57,6 +57,14 @@ defineProps<{
 
 .accent-primary {
   border-left: 4px solid var(--color-primary);
+}
+
+.accent-spot {
+  border-left: 4px solid var(--badge-spot-text);
+}
+
+.accent-social {
+  border-left: 4px solid var(--badge-social-text);
 }
 
 @media (prefers-reduced-motion: reduce) {
