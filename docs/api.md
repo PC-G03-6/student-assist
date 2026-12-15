@@ -12,6 +12,28 @@ Base path: `/api`. All JSON field names are camelCase.
 | GET | `/api/transit/vehicles` | Live vehicle positions | `activeOnly` (optional, boolean) |
 | GET | `/api/buildings` | All known UBB buildings with coordinates | none |
 | GET | `/api/buildings/{id}/route` | Transit options and estimated time from a point to a building | `id` (path), `fromLat`, `fromLon` (required) |
+| POST | `/api/auth/register` | Create a new student account and issue access + refresh tokens | JSON body |
+| POST | `/api/auth/login` | Login with email and password | JSON body |
+| POST | `/api/auth/refresh` | Rotate refresh token and issue a fresh token pair | JSON body |
+| POST | `/api/auth/logout` | Invalidate current access and refresh session | `Authorization` header + optional body |
+| POST | `/api/auth/logout-all` | Revoke all active sessions for the authenticated user | `Authorization` header |
+| GET | `/api/auth/me` | Return authenticated student profile summary | `Authorization` header |
+| GET | `/api/spots` | List student hangout spots | `category`, `q`, `sort`, `savedOnly` (all optional) |
+| GET | `/api/spots/{id}` | Get a student spot and its comments | `id` (path) |
+| POST | `/api/spots` | Create a new student spot recommendation | JSON body |
+| POST | `/api/spots/{id}/upvote` | Toggle upvote on a spot | `id` (path) |
+| POST | `/api/spots/{id}/save` | Toggle saved/bookmark flag on a spot | `id` (path) |
+| POST | `/api/spots/{id}/comments` | Add a comment to a spot | `id` (path), JSON body |
+| DELETE | `/api/spots/{id}` | Delete a spot and its comments | `id` (path) |
+| GET | `/api/community/profile` | Get current student profile and compatible peers count | none |
+| PUT | `/api/community/profile` | Update current student profile and interests | JSON body |
+| GET | `/api/community/peers` | Discover UBB peers ranked by faculty and common interests | `faculty`, `interest` (optional) |
+| GET | `/api/community/connections` | List incoming, connected, and pending peer connections | none |
+| POST | `/api/community/peers/{id}/connect` | Send connection request to a peer | `id` (path) |
+| POST | `/api/community/peers/{id}/accept` | Accept an incoming connection request | `id` (path) |
+| DELETE | `/api/community/peers/{id}/connection` | Decline, cancel, or remove a connection | `id` (path) |
+| GET | `/api/community/peers/{id}/messages` | List messages exchanged with a peer | `id` (path) |
+| POST | `/api/community/peers/{id}/messages` | Send a message to a connected peer | `id` (path), JSON body |
 
 
 `.env` is the only place where the key is stored. The application fails to start if `TRANZY_API_KEY` is missing.
@@ -263,3 +285,61 @@ These are not exposed by the app. The backend calls them with the `X-API-KEY` an
 | `GET /vehicles` | `/api/transit/vehicles`, building routes | 20 s |
 | `GET /trips` | building routes | 30 min |
 | `GET /shapes` | building routes | 30 min |
+
+## Authentication
+
+### POST /api/auth/register, POST /api/auth/login, POST /api/auth/refresh, POST /api/auth/logout, POST /api/auth/logout-all, GET /api/auth/me
+
+- `register`: creates a new account in `user_accounts` (`name`, `email`, `password` min 6 chars, `facultyId`, optional `specialization`, `year`, `group`), returns `201 Created` with `{ accessToken, refreshToken, accessTokenExpiresAt, refreshTokenExpiresAt, user }`, or `409 Conflict` if the email already exists.
+- `login`: validates credentials and returns `{ accessToken, refreshToken, accessTokenExpiresAt, refreshTokenExpiresAt, user }`, or `401 Unauthorized`.
+- `refresh`: accepts `{ refreshToken }`, rotates the 30-day SHA-256-hashed refresh token and issues a new 15-minute access token + new refresh token. Replaying an already-rotated refresh token revokes the entire session family (`401 Unauthorized`).
+- `logout`: invalidates the `Bearer <accessToken>` and revokes the `{ refreshToken }` family (`204 No Content`).
+- `logout-all`: revokes all active access and refresh tokens across all devices (`204 No Content`).
+- `me`: returns the `AuthenticatedUser` for the Bearer access token (`401 Unauthorized` when missing/expired).
+- Demo account seeded on startup: `alex.popescu@stud.ubbcluj.ro` / `student123`.
+
+## Student Spots
+
+### GET /api/spots
+
+Public endpoint. Returns student-recommended hangout spots stored in SQLite (seeded on startup when empty).
+
+| Query param | Type | Default | Description |
+|---|---|---|---|
+| `category` | string | `all` | `cafe`, `pub`, `food`, `study`, `chill`, or `all` |
+| `q` | string | none | Case-insensitive match on name, neighborhood, address, description, or tags |
+| `sort` | string | `popular` | `popular` (upvotes desc) or `new` (`createdAt` desc) |
+| `savedOnly` | boolean | `false` | When `true`, returns only saved spots |
+
+### POST /api/spots
+
+Requires `Authorization: Bearer <token>`. Creates a new hangout spot recommendation (`201 Created`). Requires `name`, `category` (`cafe` | `pub` | `food` | `study` | `chill`), `neighborhood`, `address`, `latitude`, `longitude`, `priceLevel` (`Gratis` | `$` | `$$` | `$$$`), and `description`.
+
+### POST /api/spots/{id}/upvote, POST /api/spots/{id}/save, POST /api/spots/{id}/comments, DELETE /api/spots/{id}
+
+All mutation endpoints require `Authorization: Bearer <token>`.
+
+- `upvote`: toggles `upvotedByMe` and updates `upvotes`.
+- `save`: toggles `saved`.
+- `comments`: appends a comment (`author`, `faculty`, required `text`) and returns `201 Created`.
+- `DELETE`: deletes the spot and its comments (`204 No Content`).
+
+## Student Community
+
+All `/api/community/*` endpoints require `Authorization: Bearer <token>` (`401 Unauthorized` when missing or invalid).
+
+### GET /api/community/profile & PUT /api/community/profile
+
+Reads or updates the student profile (`name`, `facultyId`, `facultyLabel`, `specialization`, `year`, `group`, `bio`, `lookingFor`, non-empty `interests`). Returns `compatiblePeersCount` calculated against peers sharing at least one interest.
+
+### GET /api/community/peers
+
+Lists UBB student peers filtered by `faculty` (`all`, `mine`, `fmi`, `fsega`, `drept`, `other`) and `interest`, sorted descending by `matchScore` (`+10` for same faculty plus `+1` per common interest).
+
+### Connections & Messaging
+
+- `GET /api/community/connections`: groups peers into `incoming`, `connected`, and `pending`.
+- `POST /api/community/peers/{id}/connect`: transitions `none -> pending` (`409 Conflict` otherwise).
+- `POST /api/community/peers/{id}/accept`: transitions `incoming -> connected` and creates an initial greeting if no messages exist (`409 Conflict` otherwise).
+- `DELETE /api/community/peers/{id}/connection`: resets connection status to `none`.
+- `GET /api/community/peers/{id}/messages` & `POST /api/community/peers/{id}/messages`: lists chronological messages or sends a new message (`201 Created`, requires `connected` status or returns `409 Conflict`).

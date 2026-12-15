@@ -1,19 +1,21 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { CalendarDays, Bus, Palette } from 'lucide-vue-next'
+import { CalendarDays, Bus, Compass, Users, User } from 'lucide-vue-next'
+import { useAuthStore } from '../../stores/authStore'
 
 const route = useRoute()
 const router = useRouter()
+const authStore = useAuthStore()
 
-// Tab-ul Design System apare doar in modul de dezvoltare (npm run dev),
-// nu si in build-ul final al aplicatiei.
 const navItems = computed(() => [
   { label: 'Orar', path: '/schedule', icon: CalendarDays },
   { label: 'Transport', path: '/transit', icon: Bus },
-  ...(import.meta.env.DEV
-    ? [{ label: 'Design', path: '/design-system', icon: Palette }]
+  { label: 'Locatii', path: '/spots', icon: Compass },
+  ...(authStore.isAuthenticated
+    ? [{ label: 'Studenti', path: '/connect', icon: Users }]
     : []),
+  { label: 'Profil', path: '/profile', icon: User },
 ])
 </script>
 
@@ -52,7 +54,7 @@ const navItems = computed(() => [
 .bottom-dock {
   pointer-events: auto;
   width: 100%;
-  max-width: 400px;
+  max-width: 460px;
   height: 60px;
   background-color: var(--glass-bg);
   backdrop-filter: var(--glass-blur);
@@ -81,7 +83,7 @@ const navItems = computed(() => [
   font-size: 0.72rem;
   font-weight: 600;
   transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
-  padding: 4px 12px;
+  padding: 4px 6px;
   border-radius: var(--radius-full);
 }
 

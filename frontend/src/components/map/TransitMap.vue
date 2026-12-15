@@ -19,6 +19,7 @@ import type {
   UbbBuilding,
   UserLocation,
 } from '../../types/transit'
+import type { FacultyPoi, StudentSpot } from '../../types/community'
 import {
   CLUJ_CENTER,
   CLUJ_DEFAULT_ZOOM,
@@ -32,6 +33,10 @@ interface Props {
   destination?: DestinationItem | null
   routeData?: RenderedRouteData | null
   alternativeRoutes?: AlternativeRouteOverlay[]
+  facultyPois?: FacultyPoi[]
+  showFacultyPois?: boolean
+  studentSpots?: StudentSpot[]
+  showStudentSpots?: boolean
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -41,6 +46,10 @@ const props = withDefaults(defineProps<Props>(), {
   destination: null,
   routeData: null,
   alternativeRoutes: () => [],
+  facultyPois: () => [],
+  showFacultyPois: false,
+  studentSpots: () => [],
+  showStudentSpots: false,
 })
 
 type LocationState = 'requesting' | 'active' | 'denied' | 'unavailable'
@@ -53,6 +62,8 @@ const emit = defineEmits<{
   (e: 'locationStateChange', state: LocationState): void
   (e: 'destinationSelect', destination: DestinationItem): void
   (e: 'selectAlternative', index: number): void
+  (e: 'poiSelect', poi: FacultyPoi): void
+  (e: 'spotSelect', spot: StudentSpot): void
 }>()
 
 const mapContainer = ref<HTMLDivElement | null>(null)
@@ -64,6 +75,7 @@ const locationState = ref<LocationState>('requesting')
 // Layer groups for clean management
 const linesLayer = shallowRef<L.LayerGroup>(L.layerGroup())
 const stopsLayer = shallowRef<L.LayerGroup>(L.layerGroup())
+const poisLayer = shallowRef<L.LayerGroup>(L.layerGroup())
 const vehiclesLayer = shallowRef<L.LayerGroup>(L.layerGroup())
 const userLayer = shallowRef<L.LayerGroup>(L.layerGroup())
 const destinationLayer = shallowRef<L.LayerGroup>(L.layerGroup())
@@ -200,6 +212,49 @@ function createBoardingIcon(lineName?: string) {
   })
 }
 
+function createPoiIcon(poi: FacultyPoi) {
+  const colorMap: Record<FacultyPoi['category'], string> = {
+    building: '#2563eb',
+    library: '#047857',
+    canteen: '#d97706',
+    dorm: '#7c3aed',
+    secretariat: '#475569',
+  }
+  const bg = colorMap[poi.category] || '#2563eb'
+  const letter = poi.category === 'building'
+    ? 'U'
+    : poi.category === 'library'
+      ? 'B'
+      : poi.category === 'canteen'
+        ? 'C'
+        : poi.category === 'dorm'
+          ? 'H'
+          : 'S'
+  return L.divIcon({
+    className: 'custom-poi-marker-wrapper',
+    html: `
+      <div class="poi-pin" style="background-color: ${bg}">${letter}</div>
+      <div class="poi-label-tag">${poi.shortName}</div>
+    `,
+    iconSize: [24, 24],
+    iconAnchor: [12, 12],
+    popupAnchor: [0, -14],
+  })
+}
+
+function createSpotIcon(spot: StudentSpot) {
+  return L.divIcon({
+    className: 'custom-poi-marker-wrapper',
+    html: `
+      <div class="spot-pin">★</div>
+      <div class="spot-label-tag">${spot.name}</div>
+    `,
+    iconSize: [24, 24],
+    iconAnchor: [12, 12],
+    popupAnchor: [0, -14],
+  })
+}
+
 function createAlightingIcon() {
   return L.divIcon({
     className: 'custom-alight-marker-wrapper',
@@ -251,6 +306,7 @@ function initMap() {
   // Add layer groups in proper z-order
   linesLayer.value.addTo(map)
   routeToDestinationLayer.value.addTo(map)
+  poisLayer.value.addTo(map)
   stopsLayer.value.addTo(map)
   vehiclesLayer.value.addTo(map)
   destinationLayer.value.addTo(map)
@@ -334,6 +390,121 @@ function renderLines() {
 
   polyline.addTo(linesLayer.value)
   polylinesMap.set(activeLine, polyline)
+}
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+}
+
+/**
+ * Render Faculty POIs & Student Spots layers
+ */
+function renderPois() {
+  poisLayer.value.clearLayers()
+
+  const activeDest = props.destination
+
+  if (props.showFacultyPois && props.facultyPois && props.facultyPois.length > 0) {
+    props.facultyPois.forEach((poi) => {
+      if (
+        activeDest &&
+        ((poi.buildingId && activeDest.buildingId === poi.buildingId) ||
+          activeDest.id === poi.id ||
+          (Math.abs(activeDest.latitude - poi.latitude) < 0.0002 &&
+            Math.abs(activeDest.longitude - poi.longitude) < 0.0002))
+      ) {
+        return
+      }
+
+      const marker = L.marker([poi.latitude, poi.longitude], {
+        icon: createPoiIcon(poi),
+        zIndexOffset: 380,
+      })
+
+      const classBadge =
+        poi.classCount && poi.classCount > 0
+          ? `<div class="poi-popup-meta">${poi.classCount} ore in orarul tau</div>`
+          : ''
+
+      const popupHtml = `
+        <div class="poi-popup-content">
+          <span class="poi-popup-badge">${escapeHtml(poi.categoryLabel)}</span>
+          <strong class="poi-popup-title">${escapeHtml(poi.name)}</strong>
+          <div class="poi-popup-sub">${escapeHtml(poi.address)} • ${escapeHtml(poi.hours)}</div>
+          ${classBadge}
+          <button type="button" class="popup-route-btn">Calculeaza ruta</button>
+        </div>
+      `
+
+      marker.bindPopup(popupHtml, {
+        className: 'custom-leaflet-popup',
+        closeButton: false,
+      })
+
+      marker.on('popupopen', (e) => {
+        const popupEl = e.popup.getElement()
+        const btn = popupEl?.querySelector('.popup-route-btn')
+        if (btn) {
+          btn.addEventListener('click', () => {
+            emit('poiSelect', poi)
+            marker.closePopup()
+          })
+        }
+      })
+
+      marker.addTo(poisLayer.value)
+    })
+  }
+
+  if (props.showStudentSpots && props.studentSpots && props.studentSpots.length > 0) {
+    props.studentSpots.forEach((spot) => {
+      if (
+        activeDest &&
+        (activeDest.spotId === spot.id ||
+          (Math.abs(activeDest.latitude - spot.latitude) < 0.0002 &&
+            Math.abs(activeDest.longitude - spot.longitude) < 0.0002))
+      ) {
+        return
+      }
+
+      const marker = L.marker([spot.latitude, spot.longitude], {
+        icon: createSpotIcon(spot),
+        zIndexOffset: 360,
+      })
+
+      const popupHtml = `
+        <div class="poi-popup-content">
+          <span class="poi-popup-badge spot">${escapeHtml(spot.categoryLabel)} • ${escapeHtml(spot.priceLevel)}</span>
+          <strong class="poi-popup-title">${escapeHtml(spot.name)}</strong>
+          <div class="poi-popup-sub">${escapeHtml(spot.address)}</div>
+          <div class="poi-popup-meta">Pont: ${escapeHtml(spot.studentTip)}</div>
+          <button type="button" class="popup-route-btn">Calculeaza ruta</button>
+        </div>
+      `
+
+      marker.bindPopup(popupHtml, {
+        className: 'custom-leaflet-popup',
+        closeButton: false,
+      })
+
+      marker.on('popupopen', (e) => {
+        const popupEl = e.popup.getElement()
+        const btn = popupEl?.querySelector('.popup-route-btn')
+        if (btn) {
+          btn.addEventListener('click', () => {
+            emit('spotSelect', spot)
+            marker.closePopup()
+          })
+        }
+      })
+
+      marker.addTo(poisLayer.value)
+    })
+  }
 }
 
 /**
@@ -861,8 +1032,27 @@ async function locateUser(panToUser = true) {
   }
 }
 
+function setDemoLocation(latitude: number, longitude: number) {
+  const demoLoc: UserLocation = {
+    latitude,
+    longitude,
+    accuracy: 25,
+    isSimulated: true,
+  }
+  hasRealGps.value = true
+  setLocationState('active')
+  userLocation.value = demoLoc
+  renderUserLocation(demoLoc)
+  emit('userLocated', demoLoc)
+  if (!props.destination && mapInstance.value) {
+    hasCenteredOnUser = true
+    mapInstance.value.flyTo([latitude, longitude], 15, { duration: 0.7 })
+  }
+}
+
 defineExpose({
   requestLocation: () => locateUser(true),
+  setDemoLocation,
 })
 
 /**
@@ -929,8 +1119,17 @@ watch(
   () => {
     renderLines()
     renderStops()
+    renderPois()
     renderDestination()
     renderVehicles()
+  },
+  { deep: true },
+)
+
+watch(
+  () => [props.facultyPois, props.showFacultyPois, props.studentSpots, props.showStudentSpots],
+  () => {
+    renderPois()
   },
   { deep: true },
 )
@@ -955,6 +1154,7 @@ async function loadData() {
 
   renderLines()
   renderStops()
+  renderPois()
   renderDestination()
   renderVehicles()
 }
@@ -1072,10 +1272,10 @@ onUnmounted(() => {
   z-index: 1;
 }
 
-/* Floating Actions Column (top right, sub bara de cautare) */
+/* Floating Actions Column (top right, sub bara de cautare si filtre) */
 .map-fab-column {
   position: absolute;
-  top: 86px;
+  top: 118px;
   right: 14px;
   display: flex;
   flex-direction: column;
@@ -1139,7 +1339,6 @@ onUnmounted(() => {
 <style>
 /* User location marker styling */
 .custom-user-marker-wrapper {
-  position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1339,7 +1538,6 @@ onUnmounted(() => {
 
 /* Destination marker and popups */
 .custom-destination-marker-wrapper {
-  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -1392,7 +1590,6 @@ onUnmounted(() => {
 
 /* Boarding stop marker styling */
 .custom-board-marker-wrapper {
-  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -1430,7 +1627,6 @@ onUnmounted(() => {
 
 /* Alighting stop marker styling */
 .custom-alight-marker-wrapper {
-  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -1483,5 +1679,115 @@ onUnmounted(() => {
   margin: 2px 0 0;
   font-size: 0.72rem;
   color: var(--color-text-muted);
+}
+
+/* Faculty POIs & Student Spots markers */
+.custom-poi-marker-wrapper {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+
+.poi-pin,
+.spot-pin {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  color: #ffffff;
+  border: 2px solid #ffffff;
+  font-size: 0.7rem;
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.28);
+}
+
+.spot-pin {
+  background-color: #ea580c;
+  font-size: 0.72rem;
+}
+
+.poi-label-tag,
+.spot-label-tag {
+  position: absolute;
+  top: 26px;
+  background: rgba(255, 255, 255, 0.94);
+  color: #0f172a;
+  border: 1px solid rgba(203, 213, 225, 0.9);
+  padding: 1px 6px;
+  border-radius: var(--radius-xs);
+  font-size: 0.62rem;
+  font-weight: 700;
+  white-space: nowrap;
+  box-shadow: var(--shadow-subtle);
+  pointer-events: none;
+}
+
+.spot-label-tag {
+  border-color: rgba(253, 186, 116, 0.95);
+  color: #9a3412;
+}
+
+.poi-popup-content {
+  padding: 10px 12px;
+  min-width: 190px;
+  max-width: 240px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.poi-popup-badge {
+  display: inline-block;
+  align-self: flex-start;
+  font-size: 0.63rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  background: #eff6ff;
+  color: #1d4ed8;
+  padding: 2px 6px;
+  border-radius: var(--radius-full);
+}
+
+.poi-popup-badge.spot {
+  background: #fff7ed;
+  color: #c2410c;
+}
+
+.poi-popup-title {
+  font-size: 0.84rem;
+  font-weight: 800;
+  color: #0f172a;
+}
+
+.poi-popup-sub {
+  font-size: 0.72rem;
+  color: #64748b;
+}
+
+.poi-popup-meta {
+  font-size: 0.72rem;
+  color: #334155;
+  font-weight: 600;
+}
+
+.popup-route-btn {
+  margin-top: 4px;
+  border: none;
+  background: #0f172a;
+  color: #ffffff;
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 6px 10px;
+  border-radius: var(--radius-full);
+  cursor: pointer;
+  align-self: flex-start;
+}
+
+.popup-route-btn:hover {
+  background: #334155;
 }
 </style>
