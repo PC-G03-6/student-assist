@@ -6,6 +6,7 @@ Base path: `/api`. All JSON field names are camelCase.
 
 | Method | Path | Description | Params |
 |---|---|---|---|
+| GET | `/api/health` | Application and SQLite database status | none |
 | GET | `/api/transit/stops` | All transit stops | none |
 | GET | `/api/transit/routes` | All transit routes | none |
 | GET | `/api/transit/vehicles` | Live vehicle positions | `activeOnly` (optional, boolean) |
@@ -41,6 +42,30 @@ Errors use the `application/problem+json` format.
 |---|---|
 | 502 | Tranzy returned an error or is unreachable |
 | 503 | Tranzy rate limited the backend (HTTP 429) |
+
+## Health
+
+### GET /api/health
+
+Reports whether the application is running and the SQLite database accepts connections. It does not call Tranzy or the UBB site.
+
+`200 OK`:
+
+```json
+{
+  "status": "UP",
+  "database": "UP"
+}
+```
+
+`503 Service Unavailable` when the database cannot be reached. The body has the same shape, not `application/problem+json`:
+
+```json
+{
+  "status": "DOWN",
+  "database": "DOWN"
+}
+```
 
 ## Transit
 

@@ -13,6 +13,15 @@ cd backend
 .\gradlew.bat bootRun
 ```
 
+Pe macOS/Linux: `cd backend && ./gradlew bootRun`.
+
+Verificare ca backend-ul a pornit si baza SQLite raspunde:
+
+```powershell
+curl.exe http://localhost:8080/api/health
+# {"status":"UP","database":"UP"}
+```
+
 **Frontend** (de obicei `http://localhost:5173`):
 
 ```powershell
