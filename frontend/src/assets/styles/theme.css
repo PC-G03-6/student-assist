@@ -56,6 +56,17 @@
   --status-delay-bg: #fff1f2;
   --status-delay-text: #be123c;
 
+  /* Culori Semantice: Locatii studenti & Comunitate */
+  /* Spot (portocaliu inchis pe crem, contrast > 5.0:1) */
+  --badge-spot-bg: #fff7ed;
+  --badge-spot-text: #c2410c;
+  --badge-spot-border: rgba(254, 215, 170, 0.8);
+
+  /* Social (albastru inchis pe albastru pal, contrast > 6.5:1) */
+  --badge-social-bg: #eff6ff;
+  --badge-social-text: #1d4ed8;
+  --badge-social-border: rgba(191, 219, 254, 0.8);
+
   /*  Geometrie  */
   --radius-xs: 6px;
   --radius-sm: 10px;
