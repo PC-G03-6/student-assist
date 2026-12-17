@@ -13,7 +13,10 @@ import ro.studentassist.schedule.repository.ScheduleEventRepository;
 import ro.studentassist.schedule.repository.SpecializationRepository;
 import ro.studentassist.schedule.scraper.ParsedStudyLine;
 
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.function.Function;
 
 /**
  * Serviciu responsabil strict de persistența tranzacțională în SQLite a datelor extrase de scraper.
@@ -59,5 +62,59 @@ public class SchedulePersistenceService {
         if (events != null && !events.isEmpty()) {
             scheduleEventRepository.saveAll(events);
         }
+    }
+
+    /**
+     * Salvează tranzacțional datele inițiale de seed dacă tabelele de orar sunt goale.
+     * Deduplică înregistrările după ID pentru a evita erorile de cheie primară duplicată.
+     */
+    @Transactional
+    public boolean saveSeedData(
+            List<RoomEntity> rooms,
+            List<SpecializationEntity> specializations,
+            List<GroupEntity> groups,
+            List<ScheduleEventEntity> events
+    ) {
+        if (scheduleEventRepository.count() > 0
+                || groupRepository.count() > 0
+                || specializationRepository.count() > 0) {
+            return false;
+        }
+
+        List<RoomEntity> uniqueRooms = deduplicateById(rooms, RoomEntity::getId);
+        List<SpecializationEntity> uniqueSpecs = deduplicateById(specializations, SpecializationEntity::getId);
+        List<GroupEntity> uniqueGroups = deduplicateById(groups, GroupEntity::getId);
+        List<ScheduleEventEntity> uniqueEvents = deduplicateById(events, ScheduleEventEntity::getId);
+
+        if (!uniqueRooms.isEmpty()) {
+            roomRepository.saveAll(uniqueRooms);
+        }
+        if (!uniqueSpecs.isEmpty()) {
+            specializationRepository.saveAll(uniqueSpecs);
+        }
+        if (!uniqueGroups.isEmpty()) {
+            groupRepository.saveAll(uniqueGroups);
+        }
+        if (!uniqueEvents.isEmpty()) {
+            scheduleEventRepository.saveAll(uniqueEvents);
+        }
+        return true;
+    }
+
+    private <T> List<T> deduplicateById(List<T> items, Function<T, String> idExtractor) {
+        if (items == null || items.isEmpty()) {
+            return List.of();
+        }
+        Map<String, T> byId = new LinkedHashMap<>();
+        for (T item : items) {
+            if (item == null) {
+                continue;
+            }
+            String id = idExtractor.apply(item);
+            if (id != null && !id.isBlank()) {
+                byId.put(id, item);
+            }
+        }
+        return List.copyOf(byId.values());
     }
 }

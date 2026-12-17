@@ -42,7 +42,19 @@ import static org.assertj.core.api.Assertions.assertThat;
  * 2) Listarea anilor, specializărilor și grupelor.
  * 3) Reziliența la pagini lipsă (HTTP 404 / 500) fără erori fatale.
  */
-@SpringBootTest
+@SpringBootTest(properties = {
+        "studentassist.schedule.seed-enabled=false",
+        "tranzy.base-url=https://api.tranzy.ai/v1/opendata",
+        "tranzy.api-key=test-key",
+        "tranzy.api-key-header=X-API-KEY",
+        "tranzy.agency-id=2",
+        "tranzy.vehicles-cache-ttl=20s",
+        "tranzy.static-cache-ttl=30m",
+        "gtfs.feed-url=https://external.gtfs.ro/cluj/CLUJ.zip",
+        "gtfs.cache-ttl=24h",
+        "gtfs.simplify-tolerance-meters=5.0",
+        "gtfs.preload-on-startup=false"
+})
 class ScheduleScraperIntegrationTest {
 
     private static final Charset ISO_8859_2 = Charset.forName("ISO-8859-2");

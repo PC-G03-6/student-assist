@@ -17,10 +17,10 @@ import AppButton from '../components/ui/AppButton.vue'
 import AppCard from '../components/ui/AppCard.vue'
 import AppChip from '../components/ui/AppChip.vue'
 import {
+  FACULTY_OPTIONS,
   INTEREST_CATALOG,
   LOOKING_FOR_OPTIONS,
-  MOCK_FACULTIES,
-} from '../data/mockAppData'
+} from '../constants/uiOptions'
 import { useAuthStore } from '../stores/authStore'
 import { useCommunityStore } from '../stores/communityStore'
 import { useScheduleStore } from '../stores/scheduleStore'
@@ -69,7 +69,11 @@ watch(
 )
 
 const selectedFaculty = computed(
-  () => MOCK_FACULTIES.find((f) => f.id === profileForm.facultyId) ?? MOCK_FACULTIES[0]!,
+  () => FACULTY_OPTIONS.find((f) => f.id === profileForm.facultyId) ?? FACULTY_OPTIONS[0]!,
+)
+
+const availableFmiGroups = computed(() =>
+  profileForm.facultyId === 'fmi' ? scheduleStore.groups : [],
 )
 
 const initials = computed(() => {
@@ -103,11 +107,12 @@ function toggleFormInterest(interest: string) {
   }
 }
 
-function selectFacultyGroup(groupId: string, specializationLabel: string) {
+function selectFacultyGroup(groupId: string, specializationId: string) {
   profileForm.group = groupId
-  const cleanSpec = specializationLabel.split('•')[0]?.trim()
-  if (cleanSpec) {
-    profileForm.specialization = cleanSpec
+  const spec = scheduleStore.specializations.find((s) => s.id === specializationId)
+  if (spec) {
+    profileForm.specialization = spec.name
+    profileForm.year = spec.degree === 'master' ? 'Master' : `Anul ${spec.year}`
   }
 }
 
@@ -137,11 +142,8 @@ async function saveProfile() {
       interests: profileForm.interests,
     })
 
-    // Sincronizam facultatea si grupa si cu orarul daca grupa exista in facultate
-    scheduleStore.setFaculty(profileForm.facultyId)
-    if (selectedFaculty.value.groups.some((g) => g.id === cleanGroup)) {
-      scheduleStore.setGroup(cleanGroup)
-    }
+    // Sincronizam grupa pentru configurarea orarului
+    await scheduleStore.preselectGroupForOnboarding(cleanGroup)
 
     profileSavedNotice.value = true
     setTimeout(() => {
@@ -183,6 +185,7 @@ onMounted(() => {
     communityStore.fetchAll(true)
   }
   spotsStore.ensureLoaded().catch(() => {})
+  scheduleStore.ensureLoaded().catch(() => {})
 })
 </script>
 
@@ -321,7 +324,7 @@ onMounted(() => {
             <div class="form-field">
               <label class="field-label" for="prof-fac">Facultate</label>
               <select id="prof-fac" v-model="profileForm.facultyId" class="text-input">
-                <option v-for="fac in MOCK_FACULTIES" :key="fac.id" :value="fac.id">
+                <option v-for="fac in FACULTY_OPTIONS" :key="fac.id" :value="fac.id">
                   {{ fac.shortName }}
                 </option>
               </select>
@@ -346,15 +349,15 @@ onMounted(() => {
             </div>
           </div>
 
-          <div v-if="selectedFaculty.groups.length" class="quick-groups">
+          <div v-if="availableFmiGroups.length" class="quick-groups">
             <span class="quick-groups-label">Grupe rapide {{ selectedFaculty.shortName }}:</span>
             <button
-              v-for="grp in selectedFaculty.groups"
+              v-for="grp in availableFmiGroups"
               :key="grp.id"
               type="button"
               class="quick-group-pill"
               :class="{ active: profileForm.group === grp.id }"
-              @click="selectFacultyGroup(grp.id, grp.specialization)"
+              @click="selectFacultyGroup(grp.id, grp.specializationId)"
             >
               {{ grp.id }}
             </button>
