@@ -10,9 +10,9 @@ import {
 } from 'lucide-vue-next'
 import type {
   AlternativeRouteOverlay,
+  BackendRouteShape,
   DestinationItem,
   RenderedRouteData,
-  RouteShape,
   TransitRoute,
   TransitStop,
   TransitVehicle,
@@ -23,7 +23,7 @@ import type { FacultyPoi, StudentSpot } from '../../types/community'
 import {
   CLUJ_CENTER,
   CLUJ_DEFAULT_ZOOM,
-} from '../../services/transitData'
+} from '../../constants/uiOptions'
 import { transitService } from '../../services/transitService'
 
 interface Props {
@@ -85,8 +85,10 @@ const routeToDestinationLayer = shallowRef<L.LayerGroup>(L.layerGroup())
 const routes = ref<TransitRoute[]>([])
 const stops = ref<TransitStop[]>([])
 const vehicles = ref<TransitVehicle[]>([])
-const shapes = ref<Record<string, RouteShape>>({})
+const activeLineShapes = ref<BackendRouteShape[]>([])
+const activeLineStopIds = ref<Set<number>>(new Set())
 const buildings = ref<UbbBuilding[]>([])
+let lineFetchRequestId = 0
 
 // Polylines & active route bounds
 const polylinesMap = new Map<string, L.Polyline>()
@@ -340,56 +342,60 @@ function renderLines() {
   }
 
   const activeLine = props.selectedLine
-  if (!activeLine || activeLine === 'all') {
+  if (!activeLine || activeLine === 'all' || activeLineShapes.value.length === 0) {
     return
   }
 
-  const shape = shapes.value[activeLine]
-  if (!shape) return
-
-  const cleanedCoords = transitService.cleanPolyline(shape.coordinates)
-  if (cleanedCoords.length < 2) return
-
-  const latLngs: L.LatLngExpression[] = cleanedCoords.map((coord) => [coord[0], coord[1]])
+  const matchedRoute = routes.value.find((r) => r.routeShortName === activeLine)
+  const routeLongName = matchedRoute?.routeLongName || 'Traseu CTP'
   const color = resolveRouteColor(activeLine)
 
-  // 1. Halo
-  L.polyline(latLngs, {
-    color,
-    weight: 10,
-    opacity: 0.25,
-    lineCap: 'round',
-    lineJoin: 'round',
-  }).addTo(linesLayer.value)
+  for (const shape of activeLineShapes.value) {
+    const cleanedCoords = transitService.cleanPolyline(shape.points)
+    if (cleanedCoords.length < 2) continue
 
-  // 2. White casing for clear contrast over OSM map
-  L.polyline(latLngs, {
-    color: '#ffffff',
-    weight: 7,
-    opacity: 0.92,
-    lineCap: 'round',
-    lineJoin: 'round',
-  }).addTo(linesLayer.value)
+    const latLngs: L.LatLngExpression[] = cleanedCoords.map((coord) => [coord[0], coord[1]])
 
-  // 3. Main colored line (uniform solid style for all transit lines)
-  const polyline = L.polyline(latLngs, {
-    color,
-    weight: 4.5,
-    opacity: 0.96,
-    lineCap: 'round',
-    lineJoin: 'round',
-  })
+    // 1. Halo
+    L.polyline(latLngs, {
+      color,
+      weight: 10,
+      opacity: 0.25,
+      lineCap: 'round',
+      lineJoin: 'round',
+    }).addTo(linesLayer.value)
 
-  polyline.bindTooltip(
-    `<strong>Linia ${shape.routeShortName}</strong>: ${shape.routeLongName}`,
-    {
-      sticky: true,
-      className: 'custom-leaflet-tooltip',
-    },
-  )
+    // 2. White casing for clear contrast over OSM map
+    L.polyline(latLngs, {
+      color: '#ffffff',
+      weight: 7,
+      opacity: 0.92,
+      lineCap: 'round',
+      lineJoin: 'round',
+    }).addTo(linesLayer.value)
 
-  polyline.addTo(linesLayer.value)
-  polylinesMap.set(activeLine, polyline)
+    // 3. Main colored line (uniform solid style for all transit lines)
+    const polyline = L.polyline(latLngs, {
+      color,
+      weight: 4.5,
+      opacity: 0.96,
+      lineCap: 'round',
+      lineJoin: 'round',
+    })
+
+    polyline.bindTooltip(
+      `<strong>Linia ${escapeHtml(activeLine)}</strong>: ${escapeHtml(routeLongName)}`,
+      {
+        sticky: true,
+        className: 'custom-leaflet-tooltip',
+      },
+    )
+
+    polyline.addTo(linesLayer.value)
+    if (!polylinesMap.has(activeLine)) {
+      polylinesMap.set(activeLine, polyline)
+    }
+  }
 }
 
 function escapeHtml(text: string): string {
@@ -524,7 +530,9 @@ function renderStops() {
 
   stops.value.forEach((stop) => {
     const stopLines = stop.lines || []
-    if (!stopLines.includes(activeLine)) {
+    const matchesStopId = activeLineStopIds.value.has(stop.stopId)
+    const matchesLineName = stopLines.includes(activeLine)
+    if (!matchesStopId && !matchesLineName) {
       return
     }
 
@@ -533,13 +541,14 @@ function renderStops() {
       title: stop.stopName,
     })
 
+    const lineLabel = stopLines.length > 0 ? stopLines.join(', ') : activeLine
     const popupContent = `
       <div class="stop-popup-content">
         <div class="popup-header">
-          <span class="popup-title">${stop.stopName}</span>
+          <span class="popup-title">${escapeHtml(stop.stopName)}</span>
         </div>
         <div class="popup-lines">
-          <small>Linii: ${stopLines.join(', ')}</small>
+          <small>Linii: ${escapeHtml(lineLabel)}</small>
         </div>
       </div>
     `
@@ -1088,27 +1097,61 @@ function zoomOut() {
   mapInstance.value?.zoomOut()
 }
 
+async function loadSelectedLineGeometry(lineShortName: string) {
+  const reqId = ++lineFetchRequestId
+  if (!lineShortName || lineShortName === 'all' || props.destination) {
+    activeLineShapes.value = []
+    activeLineStopIds.value = new Set()
+    renderLines()
+    renderStops()
+    return
+  }
+
+  const matchedRoute = routes.value.find((r) => r.routeShortName === lineShortName)
+  if (!matchedRoute) {
+    activeLineShapes.value = []
+    activeLineStopIds.value = new Set()
+    renderLines()
+    renderStops()
+    return
+  }
+
+  const [shapesRes, stopsRes] = await Promise.allSettled([
+    transitService.getRouteShapes(matchedRoute.routeId),
+    transitService.getRouteStops(matchedRoute.routeId),
+  ])
+
+  if (reqId !== lineFetchRequestId) return
+
+  activeLineShapes.value = shapesRes.status === 'fulfilled' ? shapesRes.value : []
+  activeLineStopIds.value =
+    stopsRes.status === 'fulfilled' ? new Set(stopsRes.value) : new Set()
+
+  renderLines()
+  renderStops()
+  renderVehicles()
+
+  const poly = polylinesMap.get(lineShortName)
+  if (!props.destination && poly && mapInstance.value) {
+    mapInstance.value.fitBounds(poly.getBounds(), {
+      paddingTopLeft: [35, 88],
+      paddingBottomRight: [35, 160],
+    })
+  }
+}
+
 /**
  * Refresh and adjust view when line filter changes
  */
 watch(
   () => props.selectedLine,
   (newLine) => {
-    renderLines()
-    renderStops()
+    void loadSelectedLineGeometry(newLine)
     renderVehicles()
 
     if (props.destination) return
 
-    if (newLine !== 'all' && polylinesMap.has(newLine)) {
-      const poly = polylinesMap.get(newLine)
-      if (poly && mapInstance.value) {
-        mapInstance.value.fitBounds(poly.getBounds(), {
-          paddingTopLeft: [35, 88],
-          paddingBottomRight: [35, 160],
-        })
-      }
-    } else if (newLine === 'all' && mapInstance.value) {
+    if (newLine === 'all' && mapInstance.value) {
       mapInstance.value.flyTo(CLUJ_CENTER, CLUJ_DEFAULT_ZOOM, { duration: 0.5 })
     }
   },
@@ -1138,22 +1181,25 @@ watch(
  * Load all transit data
  */
 async function loadData() {
-  const [fetchedRoutes, fetchedStops, fetchedVehicles, fetchedBuildings] =
-    await Promise.all([
-      transitService.getRoutes(),
-      transitService.getStops(),
-      transitService.getActiveVehicles(),
-      transitService.getBuildings(),
-    ])
+  const [routesRes, stopsRes, vehiclesRes, buildingsRes] = await Promise.allSettled([
+    transitService.getRoutes(),
+    transitService.getStops(),
+    transitService.getActiveVehicles(),
+    transitService.getBuildings(),
+  ])
 
-  routes.value = fetchedRoutes
-  stops.value = fetchedStops
-  vehicles.value = fetchedVehicles
-  buildings.value = fetchedBuildings
-  shapes.value = transitService.getRouteShapes()
+  routes.value = routesRes.status === 'fulfilled' ? routesRes.value : []
+  stops.value = stopsRes.status === 'fulfilled' ? stopsRes.value : []
+  vehicles.value = vehiclesRes.status === 'fulfilled' ? vehiclesRes.value : []
+  buildings.value = buildingsRes.status === 'fulfilled' ? buildingsRes.value : []
 
-  renderLines()
-  renderStops()
+  if (props.selectedLine && props.selectedLine !== 'all' && !props.destination) {
+    await loadSelectedLineGeometry(props.selectedLine)
+  } else {
+    renderLines()
+    renderStops()
+  }
+
   renderPois()
   renderDestination()
   renderVehicles()

@@ -1,22 +1,17 @@
+import { CLUJ_CENTER } from '../constants/uiOptions'
 import type {
-  TransitStop,
+  BackendRouteShape,
+  BackendRouteStops,
+  BuildingRouteOption,
+  BuildingRouteResult,
+  DestinationItem,
   TransitRoute,
+  TransitStop,
   TransitVehicle,
-  RouteShape,
   UbbBuilding,
   UserLocation,
-  DestinationItem,
-  BuildingRouteResult,
-  BuildingRouteOption,
 } from '../types/transit'
-import {
-  CLUJ_CENTER,
-  CLUJ_FALLBACK_ROUTES,
-  CLUJ_FALLBACK_STOPS,
-  CLUJ_FALLBACK_VEHICLES,
-  CLUJ_ROUTE_SHAPES,
-  UBB_BUILDINGS,
-} from './transitData'
+import { apiJson } from './apiClient'
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || '/api'
 
@@ -30,33 +25,25 @@ export class TransitService {
   private buildingsCache: UbbBuilding[] | null = null
   private buildingsPromise: Promise<UbbBuilding[]> | null = null
 
+  private routeShapesCache = new Map<number, BackendRouteShape[]>()
+  private routeStopsCache = new Map<number, number[]>()
+
   private osrmCache = new Map<string, [number, number][]>()
   private routeCache = new Map<string, { data: BuildingRouteResult; timestamp: number }>()
   private static readonly ROUTE_CACHE_TTL_MS = 20_000
 
   /**
-   * Preluare rute de tranzit din backend cu cache in memorie si fallback la rutele locale
+   * Preluare rute de tranzit din backend cu cache in memorie
    */
   async getRoutes(): Promise<TransitRoute[]> {
     if (this.routesCache) return this.routesCache
     if (this.routesPromise) return this.routesPromise
 
     this.routesPromise = (async () => {
-      try {
-        const response = await fetch(`${API_BASE}/transit/routes`, {
-          headers: { Accept: 'application/json' },
-        })
-        if (!response.ok) throw new Error(`HTTP error ${response.status}`)
-        const data = await response.json()
-        if (Array.isArray(data) && data.length > 0) {
-          this.routesCache = data
-          return data
-        }
-      } catch {
-        // Backend inaccesibil sau fara date -> fallback
-      }
-      this.routesCache = CLUJ_FALLBACK_ROUTES
-      return CLUJ_FALLBACK_ROUTES
+      const data = await apiJson<TransitRoute[]>('/transit/routes', { skipAuth: true })
+      const normalized = Array.isArray(data) ? data : []
+      this.routesCache = normalized
+      return normalized
     })().finally(() => {
       this.routesPromise = null
     })
@@ -65,39 +52,22 @@ export class TransitService {
   }
 
   /**
-   * Preluare statii de tranzit din backend cu cache in memorie si fallback
+   * Preluare statii de tranzit din backend cu cache in memorie
    */
   async getStops(): Promise<TransitStop[]> {
     if (this.stopsCache) return this.stopsCache
     if (this.stopsPromise) return this.stopsPromise
 
     this.stopsPromise = (async () => {
-      try {
-        const response = await fetch(`${API_BASE}/transit/stops`, {
-          headers: { Accept: 'application/json' },
-        })
-        if (!response.ok) throw new Error(`HTTP error ${response.status}`)
-        const data = await response.json()
-        if (Array.isArray(data) && data.length > 0) {
-          const normalized = data.map((s: TransitStop) => {
-            const fallback = CLUJ_FALLBACK_STOPS.find(
-              (fb) =>
-                fb.stopId === s.stopId ||
-                fb.stopName.toLowerCase() === s.stopName.toLowerCase(),
-            )
-            return {
-              ...s,
-              lines: s.lines || fallback?.lines || [],
-            }
-          })
-          this.stopsCache = normalized
-          return normalized
-        }
-      } catch {
-        // Fallback
-      }
-      this.stopsCache = CLUJ_FALLBACK_STOPS
-      return CLUJ_FALLBACK_STOPS
+      const data = await apiJson<TransitStop[]>('/transit/stops', { skipAuth: true })
+      const normalized = Array.isArray(data)
+        ? data.map((s) => ({
+            ...s,
+            lines: Array.isArray(s.lines) ? s.lines : [],
+          }))
+        : []
+      this.stopsCache = normalized
+      return normalized
     })().finally(() => {
       this.stopsPromise = null
     })
@@ -106,22 +76,13 @@ export class TransitService {
   }
 
   /**
-   * Preluare vehicule live active din backend cu fallback
+   * Preluare vehicule live active din backend
    */
   async getActiveVehicles(): Promise<TransitVehicle[]> {
-    try {
-      const response = await fetch(`${API_BASE}/transit/vehicles?activeOnly=true`, {
-        headers: { Accept: 'application/json' },
-      })
-      if (!response.ok) throw new Error(`HTTP error ${response.status}`)
-      const data = await response.json()
-      if (Array.isArray(data) && data.length > 0) {
-        return data
-      }
-    } catch {
-      // Fallback
-    }
-    return CLUJ_FALLBACK_VEHICLES
+    const data = await apiJson<TransitVehicle[]>('/transit/vehicles?activeOnly=true', {
+      skipAuth: true,
+    })
+    return Array.isArray(data) ? data : []
   }
 
   /**
@@ -132,21 +93,10 @@ export class TransitService {
     if (this.buildingsPromise) return this.buildingsPromise
 
     this.buildingsPromise = (async () => {
-      try {
-        const response = await fetch(`${API_BASE}/buildings`, {
-          headers: { Accept: 'application/json' },
-        })
-        if (!response.ok) throw new Error(`HTTP error ${response.status}`)
-        const data = await response.json()
-        if (Array.isArray(data) && data.length > 0) {
-          this.buildingsCache = data
-          return data
-        }
-      } catch {
-        // Fallback
-      }
-      this.buildingsCache = UBB_BUILDINGS
-      return UBB_BUILDINGS
+      const data = await apiJson<UbbBuilding[]>('/buildings', { skipAuth: true })
+      const normalized = Array.isArray(data) ? data : []
+      this.buildingsCache = normalized
+      return normalized
     })().finally(() => {
       this.buildingsPromise = null
     })
@@ -155,22 +105,51 @@ export class TransitService {
   }
 
   /**
-   * Returneaza forma geometrica (puncte lat/lon) pentru o linie de transport
+   * Preluare traseul geometric (per directie) pentru o linie din GTFS pe backend
    */
-  getRouteShapes(): Record<string, RouteShape> {
-    return CLUJ_ROUTE_SHAPES
+  async getRouteShapes(routeId: number): Promise<BackendRouteShape[]> {
+    const cached = this.routeShapesCache.get(routeId)
+    if (cached) return cached
+
+    const data = await apiJson<BackendRouteShape[]>(
+      `/transit/${encodeURIComponent(String(routeId))}/shapes`,
+      { skipAuth: true },
+    )
+    const normalized = Array.isArray(data) ? data : []
+    this.routeShapesCache.set(routeId, normalized)
+    return normalized
   }
 
   /**
-   * Cautare destinatii (cladiri UBB, statii CTP, linii de transport)
+   * Preluare lista de stopId-uri deservite de o linie din GTFS pe backend
+   */
+  async getRouteStops(routeId: number): Promise<number[]> {
+    const cached = this.routeStopsCache.get(routeId)
+    if (cached) return cached
+
+    const data = await apiJson<BackendRouteStops>(
+      `/transit/${encodeURIComponent(String(routeId))}/stops`,
+      { skipAuth: true },
+    )
+    const stopIds = Array.isArray(data?.stopIds) ? data.stopIds : []
+    this.routeStopsCache.set(routeId, stopIds)
+    return stopIds
+  }
+
+  /**
+   * Cautare destinatii (cladiri UBB, statii CTP, linii de transport) exclusiv din backend
    */
   async searchDestinations(rawQuery: string): Promise<DestinationItem[]> {
     const q = rawQuery.trim().toLowerCase()
-    const [buildings, stops, routes] = await Promise.all([
+    const [buildingsRes, stopsRes, routesRes] = await Promise.allSettled([
       this.getBuildings(),
       this.getStops(),
       this.getRoutes(),
     ])
+
+    const buildings = buildingsRes.status === 'fulfilled' ? buildingsRes.value : []
+    const stops = stopsRes.status === 'fulfilled' ? stopsRes.value : []
+    const routes = routesRes.status === 'fulfilled' ? routesRes.value : []
 
     const results: DestinationItem[] = []
 
@@ -224,15 +203,14 @@ export class TransitService {
           r.routeLongName.toLowerCase().includes(q) ||
           `linia ${r.routeShortName.toLowerCase()}`.includes(q))
       if (match) {
-        const shape = CLUJ_ROUTE_SHAPES[r.routeShortName]
-        const firstCoord = shape?.coordinates[0] || [CLUJ_CENTER[0], CLUJ_CENTER[1]]
         results.push({
           id: `route-${r.routeId}`,
           type: 'line',
           title: `Linia ${r.routeShortName}`,
           subtitle: r.routeLongName,
-          latitude: firstCoord[0],
-          longitude: firstCoord[1],
+          latitude: CLUJ_CENTER[0],
+          longitude: CLUJ_CENTER[1],
+          routeId: r.routeId,
           lineName: r.routeShortName,
           address: r.routeLongName,
         })
@@ -247,7 +225,7 @@ export class TransitService {
   }
 
   /**
-   * Calculeaza ruta de transport catre o cladire (din backend cu cache scurt si timeout, sau calcul local fallback)
+   * Calculeaza ruta de transport catre o cladire exclusiv prin backend (/api/buildings/{id}/route)
    */
   async getRouteToBuilding(
     buildingId: number,
@@ -268,234 +246,44 @@ export class TransitService {
         `${API_BASE}/buildings/${buildingId}/route?fromLat=${fromLat}&fromLon=${fromLon}`,
         { headers: { Accept: 'application/json' }, signal: controller.signal },
       )
-      if (response.ok) {
-        const raw = await response.json()
-        if (raw && Array.isArray(raw.options)) {
-          const normalizedOptions: BuildingRouteOption[] = raw.options.map(
-            (
-              opt: Omit<BuildingRouteOption, 'path'> & {
-                path?: Array<{ latitude?: number; longitude?: number; lat?: number; lon?: number }>
-              },
-            ) => ({
-              ...opt,
-              path: (opt.path || [])
-                .map((p) => ({
-                  latitude: Number(p.latitude ?? p.lat),
-                  longitude: Number(p.longitude ?? p.lon),
-                }))
-                .filter(
-                  (p) =>
-                    Number.isFinite(p.latitude) &&
-                    Number.isFinite(p.longitude) &&
-                    !(p.latitude === 0 && p.longitude === 0),
-                ),
-            }),
-          )
-          const result: BuildingRouteResult = {
-            ...raw,
-            options: normalizedOptions,
-          }
-          this.routeCache.set(cacheKey, { data: result, timestamp: Date.now() })
-          return result
-        }
+      if (!response.ok) {
+        throw new Error(`Eroare server (${response.status}) la calcularea rutei.`)
       }
-    } catch {
-      // Backend indisponibil sau timeout -> fallback local
+      const raw = await response.json()
+      if (!raw || !Array.isArray(raw.options)) {
+        throw new Error('Raspuns invalid de la serviciul de rutare.')
+      }
+
+      const normalizedOptions: BuildingRouteOption[] = raw.options.map(
+        (
+          opt: Omit<BuildingRouteOption, 'path'> & {
+            path?: Array<{ latitude?: number; longitude?: number; lat?: number; lon?: number }>
+          },
+        ) => ({
+          ...opt,
+          path: (opt.path || [])
+            .map((p) => ({
+              latitude: Number(p.latitude ?? p.lat),
+              longitude: Number(p.longitude ?? p.lon),
+            }))
+            .filter(
+              (p) =>
+                Number.isFinite(p.latitude) &&
+                Number.isFinite(p.longitude) &&
+                !(p.latitude === 0 && p.longitude === 0),
+            ),
+        }),
+      )
+
+      const result: BuildingRouteResult = {
+        ...raw,
+        options: normalizedOptions,
+      }
+      this.routeCache.set(cacheKey, { data: result, timestamp: Date.now() })
+      return result
     } finally {
       clearTimeout(timeoutId)
     }
-
-    const buildings = await this.getBuildings()
-    const targetBuilding: UbbBuilding =
-      buildings.find((b) => b.id === buildingId) ||
-      buildings[0] ||
-      UBB_BUILDINGS[0]!
-    const directDist = Math.round(
-      this.getDistanceMeters(fromLat, fromLon, targetBuilding.latitude, targetBuilding.longitude),
-    )
-    const walkMins = Math.max(1, Math.ceil((directDist * 1.3) / 75))
-
-    const options =
-      directDist < 400
-        ? []
-        : this.findTransitRoutes(
-            fromLat,
-            fromLon,
-            targetBuilding.latitude,
-            targetBuilding.longitude,
-            targetBuilding.name,
-          )
-
-    return {
-      building: targetBuilding,
-      origin: { latitude: fromLat, longitude: fromLon },
-      directDistanceMeters: directDist,
-      walkOnlyMinutes: walkMins,
-      options,
-    }
-  }
-
-  /**
-   * Gaseste pana la `maxOptions` rute alternative de transport in comun, sortate dupa durata totala.
-   */
-  findTransitRoutes(
-    fromLat: number,
-    fromLon: number,
-    destLat: number,
-    destLon: number,
-    hint?: string,
-    maxOptions = 3,
-  ): BuildingRouteOption[] {
-    const directDist = this.getDistanceMeters(fromLat, fromLon, destLat, destLon)
-    if (directDist < 400) {
-      return []
-    }
-
-    const shapes = CLUJ_ROUTE_SHAPES
-    const stops = CLUJ_FALLBACK_STOPS
-
-    interface ScoredOption {
-      option: BuildingRouteOption
-      tieScore: number
-    }
-
-    const candidates: ScoredOption[] = []
-
-    for (const line of Object.keys(shapes)) {
-      const shape = shapes[line]
-      if (!shape) continue
-
-      const lineStops = stops.filter((s) => s.lines && s.lines.includes(line))
-      if (lineStops.length < 2) continue
-
-      let nearestBoard = lineStops[0]!
-      let minBoardDist = Infinity
-      for (const s of lineStops) {
-        const d = this.getDistanceMeters(fromLat, fromLon, s.stopLat, s.stopLon)
-        if (d < minBoardDist) {
-          minBoardDist = d
-          nearestBoard = s
-        }
-      }
-
-      let nearestAlight = lineStops[0]!
-      let minAlightDist = Infinity
-      for (const s of lineStops) {
-        const d = this.getDistanceMeters(destLat, destLon, s.stopLat, s.stopLon)
-        if (d < minAlightDist) {
-          minAlightDist = d
-          nearestAlight = s
-        }
-      }
-
-      if (nearestBoard.stopId === nearestAlight.stopId) {
-        continue
-      }
-
-      if (minBoardDist + minAlightDist >= directDist * 1.15) {
-        continue
-      }
-
-      const rawSliced = this.sliceRouteShape(
-        shape,
-        [nearestBoard.stopLat, nearestBoard.stopLon],
-        [nearestAlight.stopLat, nearestAlight.stopLon],
-      )
-      const slicedCoords = this.cleanPolyline(rawSliced)
-      if (slicedCoords.length < 2) {
-        continue
-      }
-
-      const rideMeters = this.getPolylineLengthMeters(slicedCoords)
-      if (rideMeters < 200) {
-        continue
-      }
-
-      let prefBonus = 0
-      if (hint) {
-        const h = hint.toLowerCase()
-        if (h.includes(line.toLowerCase()) || line.toLowerCase() === h) {
-          prefBonus -= 2500
-        }
-        if (h.includes('fsega') || h.includes('iulius')) {
-          if (line === '24B') prefBonus -= 3000
-        }
-        if (h.includes('gara')) {
-          if (line === '4' || line === '35') prefBonus -= 3000
-        }
-        if (h.includes('zorilor')) {
-          if (line === '35') prefBonus -= 3000
-        }
-        if (h.includes('bucium') || h.includes('manastur') || h.includes('snagov')) {
-          if (line === '25') prefBonus -= 3000
-        }
-      }
-
-      const walkToStopDist = Math.round(minBoardDist)
-      const walkToDestDist = Math.round(minAlightDist)
-      const walkToStopMins = Math.max(1, Math.ceil((walkToStopDist * 1.3) / 75))
-      const walkToDestMins = Math.max(1, Math.ceil((walkToDestDist * 1.3) / 75))
-      const rideMins = Math.max(1, Math.ceil(rideMeters / 300))
-      const waitMins = 3
-
-      const option: BuildingRouteOption = {
-        routeId: line === '24B' ? 13 : line === '25' ? 14 : line === '4' ? 36 : 29,
-        routeShortName: line,
-        routeLongName: shape.routeLongName,
-        routeType: shape.type === 'trolleybus' ? 11 : 3,
-        directionId: 0,
-        headsign: `Spre ${nearestAlight.stopName}`,
-        boardStop: {
-          stopId: nearestBoard.stopId,
-          stopName: nearestBoard.stopName,
-          latitude: nearestBoard.stopLat,
-          longitude: nearestBoard.stopLon,
-          walkMeters: walkToStopDist,
-        },
-        alightStop: {
-          stopId: nearestAlight.stopId,
-          stopName: nearestAlight.stopName,
-          latitude: nearestAlight.stopLat,
-          longitude: nearestAlight.stopLon,
-          walkMeters: walkToDestDist,
-        },
-        walkToStopMinutes: walkToStopMins,
-        busArrivesInMinutes: waitMins,
-        rideMinutes: rideMins,
-        walkToBuildingMinutes: walkToDestMins,
-        totalMinutes: walkToStopMins + waitMins + rideMins + walkToDestMins,
-        liveEstimate: false,
-        vehicleLabel: null,
-        path: slicedCoords.map((c) => ({ latitude: c[0], longitude: c[1] })),
-      }
-
-      candidates.push({
-        option,
-        tieScore: minBoardDist + minAlightDist + prefBonus,
-      })
-    }
-
-    candidates.sort((a, b) => {
-      if (a.option.totalMinutes !== b.option.totalMinutes) {
-        return a.option.totalMinutes - b.option.totalMinutes
-      }
-      return a.tieScore - b.tieScore
-    })
-
-    return candidates.slice(0, maxOptions).map((c) => c.option)
-  }
-
-  /**
-   * Gaseste cea mai buna ruta de autobuz strict de la statia de urcare pana la statia de coborare.
-   */
-  findTransitRoute(
-    fromLat: number,
-    fromLon: number,
-    destLat: number,
-    destLon: number,
-    hint?: string,
-  ): BuildingRouteOption | null {
-    return this.findTransitRoutes(fromLat, fromLon, destLat, destLon, hint, 1)[0] ?? null
   }
 
   /**
@@ -551,109 +339,6 @@ export class TransitService {
       total += this.getDistanceMeters(a[0], a[1], b[0], b[1])
     }
     return total
-  }
-
-  /**
-   * Scurteaza forma geometrica a liniei pe directia corecta de mers (outbound sau inbound).
-   */
-  sliceRouteShape(
-    shape: RouteShape,
-    pointA: [number, number],
-    pointB: [number, number],
-  ): [number, number][] {
-    const outbound = shape.coordinatesOutbound || shape.coordinates
-    const inbound = shape.coordinatesInbound
-
-    if (!inbound || inbound.length === 0) {
-      return this.sliceShapeBetweenPoints(outbound, pointA, pointB)
-    }
-
-    const outA = this.findNearestIndex(outbound, pointA)
-    const outB = this.findNearestIndex(outbound, pointB)
-    const inA = this.findNearestIndex(inbound, pointA)
-    const inB = this.findNearestIndex(inbound, pointB)
-
-    if (outA < outB && inA >= inB) {
-      return outbound.slice(outA, outB + 1)
-    }
-
-    if (inA < inB && outA >= outB) {
-      return inbound.slice(inA, inB + 1)
-    }
-
-    if (outA < outB && inA < inB) {
-      const distOut =
-        this.getDistanceMeters(pointA[0], pointA[1], outbound[outA]![0], outbound[outA]![1]) +
-        this.getDistanceMeters(pointB[0], pointB[1], outbound[outB]![0], outbound[outB]![1])
-      const distIn =
-        this.getDistanceMeters(pointA[0], pointA[1], inbound[inA]![0], inbound[inA]![1]) +
-        this.getDistanceMeters(pointB[0], pointB[1], inbound[inB]![0], inbound[inB]![1])
-      return distOut <= distIn ? outbound.slice(outA, outB + 1) : inbound.slice(inA, inB + 1)
-    }
-
-    return this.sliceShapeBetweenPoints(outbound, pointA, pointB)
-  }
-
-  findNearestIndex(coords: [number, number][], pt: [number, number]): number {
-    let bestIdx = 0
-    let bestDist = Infinity
-    for (let i = 0; i < coords.length; i++) {
-      const c = coords[i]
-      if (!c) continue
-      const dist = this.getDistanceMeters(pt[0], pt[1], c[0], c[1])
-      if (dist < bestDist) {
-        bestDist = dist
-        bestIdx = i
-      }
-    }
-    return bestIdx
-  }
-
-  /**
-   * Extrage segmentul de coordonate de pe traseul liniei intre statia de urcare si coborare
-   */
-  sliceShapeBetweenPoints(
-    coordinates: [number, number][],
-    pointA: [number, number],
-    pointB: [number, number],
-  ): [number, number][] {
-    if (!coordinates || coordinates.length === 0) {
-      return []
-    }
-
-    let bestIdxA = 0
-    let bestDistA = Infinity
-    let bestIdxB = 0
-    let bestDistB = Infinity
-
-    for (let i = 0; i < coordinates.length; i++) {
-      const coord = coordinates[i]
-      if (!coord) continue
-      const distA = this.getDistanceMeters(pointA[0], pointA[1], coord[0], coord[1])
-      if (distA < bestDistA) {
-        bestDistA = distA
-        bestIdxA = i
-      }
-
-      const distB = this.getDistanceMeters(pointB[0], pointB[1], coord[0], coord[1])
-      if (distB < bestDistB) {
-        bestDistB = distB
-        bestIdxB = i
-      }
-    }
-
-    if (bestIdxA < bestIdxB) {
-      return coordinates.slice(bestIdxA, bestIdxB + 1)
-    } else if (bestIdxA > bestIdxB) {
-      return coordinates.slice(bestIdxB, bestIdxA + 1).reverse()
-    } else {
-      if (bestIdxA < coordinates.length - 1) {
-        return coordinates.slice(bestIdxA, bestIdxA + 2)
-      } else if (bestIdxA > 0) {
-        return coordinates.slice(bestIdxA - 1, bestIdxA + 1)
-      }
-      return [coordinates[bestIdxA]!]
-    }
   }
 
   /**

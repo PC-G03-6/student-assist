@@ -15,7 +15,7 @@ import AppButton from '../components/ui/AppButton.vue'
 import AppCard from '../components/ui/AppCard.vue'
 import AppChip from '../components/ui/AppChip.vue'
 import AppSegmented from '../components/ui/AppSegmented.vue'
-import { INTEREST_CATALOG } from '../data/mockAppData'
+import { INTEREST_CATALOG } from '../constants/uiOptions'
 import { useCommunityStore } from '../stores/communityStore'
 import type { FacultyId, StudentPeer } from '../types/community'
 

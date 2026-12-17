@@ -1,17 +1,19 @@
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Lock, LogIn, Mail, Sparkles, UserPlus } from 'lucide-vue-next'
 import AppButton from '../components/ui/AppButton.vue'
 import AppCard from '../components/ui/AppCard.vue'
 import AppSegmented from '../components/ui/AppSegmented.vue'
-import { MOCK_FACULTIES } from '../data/mockAppData'
+import { FACULTY_OPTIONS } from '../constants/uiOptions'
 import { useAuthStore } from '../stores/authStore'
+import { useScheduleStore } from '../stores/scheduleStore'
 import type { FacultyId } from '../types/community'
 
 const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
+const scheduleStore = useScheduleStore()
 
 const mode = ref<'login' | 'register'>(
   route.query.mode === 'register' ? 'register' : 'login',
@@ -47,13 +49,21 @@ const registerForm = reactive({
 })
 
 const selectedFaculty = computed(
-  () => MOCK_FACULTIES.find((f) => f.id === registerForm.facultyId) ?? MOCK_FACULTIES[0]!,
+  () => FACULTY_OPTIONS.find((f) => f.id === registerForm.facultyId) ?? FACULTY_OPTIONS[0]!,
+)
+
+const availableFmiGroups = computed(() =>
+  registerForm.facultyId === 'fmi' ? scheduleStore.groups : [],
 )
 
 const errorMsg = ref('')
 
 watch(mode, () => {
   errorMsg.value = ''
+})
+
+onMounted(() => {
+  void scheduleStore.ensureLoaded()
 })
 
 function resolveSafeRedirect(): string {
@@ -70,11 +80,12 @@ function fillDemoAccount() {
   errorMsg.value = ''
 }
 
-function selectRegisterGroup(groupId: string, specLabel: string) {
+function selectRegisterGroup(groupId: string, specializationId: string) {
   registerForm.group = groupId
-  const cleanSpec = specLabel.split('•')[0]?.trim()
-  if (cleanSpec) {
-    registerForm.specialization = cleanSpec
+  const spec = scheduleStore.specializations.find((s) => s.id === specializationId)
+  if (spec) {
+    registerForm.specialization = spec.name
+    registerForm.year = spec.degree === 'master' ? 'Master' : `Anul ${spec.year}`
   }
 }
 
@@ -234,7 +245,7 @@ async function submitRegister() {
           <div class="form-field">
             <label class="field-label" for="reg-fac">Facultate</label>
             <select id="reg-fac" v-model="registerForm.facultyId" class="text-input">
-              <option v-for="fac in MOCK_FACULTIES" :key="fac.id" :value="fac.id">
+              <option v-for="fac in FACULTY_OPTIONS" :key="fac.id" :value="fac.id">
                 {{ fac.shortName }}
               </option>
             </select>
@@ -260,15 +271,15 @@ async function submitRegister() {
           </div>
         </div>
 
-        <div v-if="selectedFaculty.groups.length" class="quick-groups">
+        <div v-if="availableFmiGroups.length" class="quick-groups">
           <span class="quick-groups-label">Grupe {{ selectedFaculty.shortName }}:</span>
           <button
-            v-for="grp in selectedFaculty.groups"
+            v-for="grp in availableFmiGroups"
             :key="grp.id"
             type="button"
             class="quick-group-pill"
             :class="{ active: registerForm.group === grp.id }"
-            @click="selectRegisterGroup(grp.id, grp.specialization)"
+            @click="selectRegisterGroup(grp.id, grp.specializationId)"
           >
             {{ grp.id }}
           </button>

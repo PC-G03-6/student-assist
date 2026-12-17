@@ -1,6 +1,5 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
-import { MOCK_FACULTIES } from '../data/mockAppData'
 import {
   ApiError,
   refreshSessionOnce,
@@ -66,11 +65,9 @@ export const useAuthStore = defineStore('auth', () => {
 
   function syncScheduleWithUser(authUser: AuthUser) {
     const scheduleStore = useScheduleStore()
-    const faculty = MOCK_FACULTIES.find((f) => f.id === authUser.facultyId)
-    if (!faculty) return
-    scheduleStore.setFaculty(faculty.id)
-    if (faculty.groups.some((g) => g.id === authUser.group)) {
-      scheduleStore.setGroup(authUser.group)
+    void scheduleStore.syncPersonalScheduleFromBackend()
+    if (authUser.group) {
+      void scheduleStore.preselectGroupForOnboarding(authUser.group)
     }
   }
 
@@ -179,6 +176,7 @@ export const useAuthStore = defineStore('auth', () => {
         refreshToken.value = getStoredRefreshToken()
         accessTokenExpiresAt.value = getStoredAccessExpiresAt()
         scheduleProactiveRefresh()
+        void useScheduleStore().syncPersonalScheduleFromBackend()
       } catch (err) {
         if (err instanceof ApiError && err.status === 401) {
           clearAuthSession()

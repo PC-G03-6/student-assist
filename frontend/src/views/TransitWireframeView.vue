@@ -25,8 +25,7 @@ import type {
 } from '../types/transit'
 import type { FacultyPoi, StudentSpot } from '../types/community'
 import { transitService } from '../services/transitService'
-import { DEMO_ORIGINS } from '../data/demoData'
-import { MOCK_FACULTY_POIS } from '../data/mockAppData'
+import { SCHEDULE_ORIGINS } from '../constants/uiOptions'
 import { useScheduleStore } from '../stores/scheduleStore'
 import { useSpotsStore } from '../stores/spotsStore'
 
@@ -50,6 +49,7 @@ const selectedOptionIndex = ref(0)
 const walkOnlySummary = ref<{ distanceMeters: number; minutes: number } | null>(null)
 const activeRouteData = ref<RenderedRouteData | null>(null)
 const isCalculatingRoute = ref(false)
+const routeError = ref<string | null>(null)
 
 let routeRequestId = 0
 
@@ -325,6 +325,7 @@ async function calculateRoute(destination: DestinationItem) {
 
   const reqId = ++routeRequestId
   isCalculatingRoute.value = true
+  routeError.value = null
   lastRoutedCoords.value = {
     latitude: userCoords.value.latitude,
     longitude: userCoords.value.longitude,
@@ -347,25 +348,22 @@ async function calculateRoute(destination: DestinationItem) {
     let summary = { distanceMeters: directDist, minutes: walkMins }
 
     if (destination.buildingId) {
-      const routeData = await transitService.getRouteToBuilding(
-        destination.buildingId,
-        originLat,
-        originLon,
-      )
-      if (reqId !== routeRequestId) return
-      options = routeData.options || []
-      summary = {
-        distanceMeters: routeData.directDistanceMeters || directDist,
-        minutes: routeData.walkOnlyMinutes || walkMins,
+      try {
+        const routeData = await transitService.getRouteToBuilding(
+          destination.buildingId,
+          originLat,
+          originLon,
+        )
+        if (reqId !== routeRequestId) return
+        options = routeData.options || []
+        summary = {
+          distanceMeters: routeData.directDistanceMeters || directDist,
+          minutes: routeData.walkOnlyMinutes || walkMins,
+        }
+      } catch {
+        if (reqId !== routeRequestId) return
+        routeError.value = 'Ruta cu autobuzul este temporar indisponibila; afisam traseul pe jos.'
       }
-    } else {
-      options = transitService.findTransitRoutes(
-        originLat,
-        originLon,
-        destination.latitude,
-        destination.longitude,
-        destination.lineName || destination.title,
-      )
     }
 
     routeOptions.value = options
@@ -459,18 +457,28 @@ function routeToNextClass() {
     handlePoiSelect(rec.buildingPoi)
     return
   }
-  const fallback = MOCK_FACULTY_POIS.find(
-    (p) => p.category === 'building' && p.name.toLowerCase() === rec.classEvent.building.toLowerCase(),
+  const matchedBuilding = scheduleStore.matchBuilding(
+    rec.classEvent.building,
+    rec.classEvent.roomAddress,
   )
-  if (fallback) {
-    handlePoiSelect(fallback)
+  if (matchedBuilding) {
+    handleSelectDestination({
+      id: `bld-${matchedBuilding.id}`,
+      type: 'building',
+      title: matchedBuilding.name,
+      subtitle: matchedBuilding.address || `Campus UBB (${matchedBuilding.code})`,
+      latitude: matchedBuilding.latitude,
+      longitude: matchedBuilding.longitude,
+      buildingId: matchedBuilding.id,
+      address: matchedBuilding.address || 'Cluj-Napoca',
+    })
   }
 }
 
 function useDemoLocation() {
   transitMapRef.value?.setDemoLocation(
-    DEMO_ORIGINS.hasdeu.latitude,
-    DEMO_ORIGINS.hasdeu.longitude,
+    SCHEDULE_ORIGINS.hasdeu.latitude,
+    SCHEDULE_ORIGINS.hasdeu.longitude,
   )
 }
 
@@ -514,23 +522,25 @@ async function applyRouteQuery() {
 
   if (buildingParam) {
     const q = buildingParam.toLowerCase()
-    const poi = MOCK_FACULTY_POIS.find(
-      (p) =>
-        p.buildingCode?.toLowerCase() === q ||
-        p.name.toLowerCase() === q ||
-        p.shortName.toLowerCase() === q,
-    )
-    if (poi) {
+    const buildings = await transitService.getBuildings().catch(() => [])
+    const matched =
+      buildings.find(
+        (b) =>
+          b.code.toLowerCase() === q ||
+          String(b.id) === q ||
+          b.name.toLowerCase() === q ||
+          b.name.toLowerCase().includes(q),
+      ) ?? scheduleStore.matchBuilding(buildingParam)
+    if (matched) {
       await handleSelectDestination({
-        id: poi.id,
-        type: poi.buildingId ? 'building' : 'poi',
-        title: poi.name,
-        subtitle: `${poi.categoryLabel} • ${poi.address}`,
-        latitude: poi.latitude,
-        longitude: poi.longitude,
-        buildingId: poi.buildingId,
-        address: poi.address,
-        poiCategory: poi.categoryLabel,
+        id: `bld-${matched.id}`,
+        type: 'building',
+        title: matched.name,
+        subtitle: matched.address || `Campus UBB (${matched.code})`,
+        latitude: matched.latitude,
+        longitude: matched.longitude,
+        buildingId: matched.id,
+        address: matched.address || 'Cluj-Napoca',
       })
       return
     }
@@ -580,13 +590,14 @@ function clearDestination() {
   selectedOptionIndex.value = 0
   walkOnlySummary.value = null
   activeRouteData.value = null
+  routeError.value = null
   lastRoutedCoords.value = null
   isCalculatingRoute.value = false
   selectedLine.value = 'all'
 }
 
 onMounted(async () => {
-  await spotsStore.ensureLoaded().catch(() => {})
+  await Promise.allSettled([spotsStore.ensureLoaded(), scheduleStore.ensureLoaded()])
   searchResults.value = await performDestinationSearch('')
   await applyRouteQuery()
 })
@@ -652,7 +663,7 @@ watch(
           @click="showFacultyPois = !showFacultyPois"
         >
           <GraduationCap :size="13" :stroke-width="2.3" />
-          <span>POI {{ scheduleStore.currentFaculty.shortName }}</span>
+          <span>Cladiri UBB</span>
         </button>
 
         <button
@@ -917,7 +928,13 @@ watch(
             <div class="summary-time">
               <span class="summary-minutes">~{{ walkOnlySummary?.minutes || 5 }} min</span>
               <span class="summary-sub">
-                {{ walkOnlySummary ? `${walkOnlySummary.distanceMeters} m pe jos` : 'mers pe jos' }}
+                {{
+                  routeError
+                    ? routeError
+                    : walkOnlySummary
+                      ? `${walkOnlySummary.distanceMeters} m pe jos`
+                      : 'mers pe jos'
+                }}
               </span>
             </div>
             <div class="summary-line-badge walk-badge">

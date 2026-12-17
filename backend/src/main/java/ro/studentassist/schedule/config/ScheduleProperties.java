@@ -31,4 +31,34 @@ public class ScheduleProperties {
      * Întârziere între cererile consecutive pentru a evita supraîncărcarea serverului UBB.
      */
     private long requestDelayMs = 100;
+
+    /**
+     * Activează încărcarea automată a seed-ului JSON la pornire dacă baza de date este goală.
+     */
+    private boolean seedEnabled = true;
+
+    /**
+     * Calea resursei JSON folosite pentru popularea inițială a orarului.
+     */
+    private String seedResource = "seed/schedule-seed.json";
+
+    /**
+     * Activează jobul periodic de sincronizare a orarului UBB FMI.
+     */
+    private boolean syncEnabled = true;
+
+    /**
+     * Expresia cron pentru sincronizarea periodică a orarului.
+     */
+    private String syncCron = "0 0 3 * * *";
+
+    /**
+     * Fusul orar pentru rularea jobului cron de sincronizare.
+     */
+    private String syncZone = "Europe/Bucharest";
+
+    /**
+     * Declanșează sincronizarea asincronă la pornirea aplicației dacă este activată.
+     */
+    private boolean syncOnStartup = false;
 }

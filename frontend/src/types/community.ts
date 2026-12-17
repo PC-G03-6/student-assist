@@ -1,4 +1,6 @@
-import type { ClassEvent } from '../data/demoData'
+import type { ClassEvent, CustomClassEvent } from './schedule'
+
+export type { ClassEvent, CustomClassEvent }
 
 export type FacultyId = 'fmi' | 'fsega' | 'drept'
 
@@ -6,7 +8,7 @@ export type PoiCategory = 'building' | 'library' | 'canteen' | 'dorm' | 'secreta
 
 export interface FacultyPoi {
   id: string
-  facultyIds: FacultyId[]
+  facultyIds?: FacultyId[]
   category: PoiCategory
   categoryLabel: string
   name: string
@@ -20,24 +22,6 @@ export interface FacultyPoi {
   description: string
   rooms?: string[]
   classCount?: number
-}
-
-export interface FacultyGroup {
-  id: string
-  label: string
-  specialization: string
-  classes: ClassEvent[]
-}
-
-export interface FacultyInfo {
-  id: FacultyId
-  shortName: string
-  name: string
-  groups: FacultyGroup[]
-}
-
-export interface CustomClassEvent extends ClassEvent {
-  isCustom?: boolean
 }
 
 export type SpotCategory = 'cafe' | 'pub' | 'food' | 'study' | 'chill'

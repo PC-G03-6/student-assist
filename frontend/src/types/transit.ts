@@ -35,6 +35,15 @@ export interface TransitVehicle {
   destination?: string
 }
 
+export interface BackendRouteShape {
+  directionId: number
+  points: [number, number][]
+}
+
+export interface BackendRouteStops {
+  stopIds: number[]
+}
+
 export interface RouteShape {
   routeShortName: string
   routeLongName: string
@@ -71,6 +80,7 @@ export interface DestinationItem {
   longitude: number
   buildingId?: number
   stopId?: number
+  routeId?: number
   lineName?: string
   address?: string
   poiCategory?: string
