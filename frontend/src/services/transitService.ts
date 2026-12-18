@@ -5,7 +5,9 @@ import type {
   BuildingRouteOption,
   BuildingRouteResult,
   DestinationItem,
+  OsrmRouteDetails,
   TransitRoute,
+  TransitRouteResult,
   TransitStop,
   TransitVehicle,
   UbbBuilding,
@@ -28,8 +30,9 @@ export class TransitService {
   private routeShapesCache = new Map<number, BackendRouteShape[]>()
   private routeStopsCache = new Map<number, number[]>()
 
-  private osrmCache = new Map<string, [number, number][]>()
+  private osrmCache = new Map<string, OsrmRouteDetails>()
   private routeCache = new Map<string, { data: BuildingRouteResult; timestamp: number }>()
+  private coordRouteCache = new Map<string, { data: TransitRouteResult; timestamp: number }>()
   private static readonly ROUTE_CACHE_TTL_MS = 20_000
 
   /**
@@ -254,36 +257,81 @@ export class TransitService {
         throw new Error('Raspuns invalid de la serviciul de rutare.')
       }
 
-      const normalizedOptions: BuildingRouteOption[] = raw.options.map(
-        (
-          opt: Omit<BuildingRouteOption, 'path'> & {
-            path?: Array<{ latitude?: number; longitude?: number; lat?: number; lon?: number }>
-          },
-        ) => ({
-          ...opt,
-          path: (opt.path || [])
-            .map((p) => ({
-              latitude: Number(p.latitude ?? p.lat),
-              longitude: Number(p.longitude ?? p.lon),
-            }))
-            .filter(
-              (p) =>
-                Number.isFinite(p.latitude) &&
-                Number.isFinite(p.longitude) &&
-                !(p.latitude === 0 && p.longitude === 0),
-            ),
-        }),
-      )
-
       const result: BuildingRouteResult = {
         ...raw,
-        options: normalizedOptions,
+        options: this.normalizeRouteOptions(raw.options),
       }
       this.routeCache.set(cacheKey, { data: result, timestamp: Date.now() })
       return result
     } finally {
       clearTimeout(timeoutId)
     }
+  }
+
+  /**
+   * Calculeaza ruta de transport catre orice coordonate (ex. locatii de studenti, POI-uri, statii)
+   * prin backend (/api/transit/route)
+   */
+  async getRouteToCoordinates(
+    fromLat: number,
+    fromLon: number,
+    toLat: number,
+    toLon: number,
+  ): Promise<TransitRouteResult> {
+    const cacheKey = `${fromLat.toFixed(3)},${fromLon.toFixed(3)}->${toLat.toFixed(3)},${toLon.toFixed(3)}`
+    const cached = this.coordRouteCache.get(cacheKey)
+    if (cached && Date.now() - cached.timestamp < TransitService.ROUTE_CACHE_TTL_MS) {
+      return cached.data
+    }
+
+    const controller = new AbortController()
+    const timeoutId = setTimeout(() => controller.abort(), 8000)
+
+    try {
+      const response = await fetch(
+        `${API_BASE}/transit/route?fromLat=${fromLat}&fromLon=${fromLon}&toLat=${toLat}&toLon=${toLon}`,
+        { headers: { Accept: 'application/json' }, signal: controller.signal },
+      )
+      if (!response.ok) {
+        throw new Error(`Eroare server (${response.status}) la calcularea rutei.`)
+      }
+      const raw = await response.json()
+      if (!raw || !Array.isArray(raw.options)) {
+        throw new Error('Raspuns invalid de la serviciul de rutare.')
+      }
+
+      const result: TransitRouteResult = {
+        ...raw,
+        options: this.normalizeRouteOptions(raw.options),
+      }
+      this.coordRouteCache.set(cacheKey, { data: result, timestamp: Date.now() })
+      return result
+    } finally {
+      clearTimeout(timeoutId)
+    }
+  }
+
+  private normalizeRouteOptions(
+    rawOptions: Array<
+      Omit<BuildingRouteOption, 'path'> & {
+        path?: Array<{ latitude?: number; longitude?: number; lat?: number; lon?: number }>
+      }
+    >,
+  ): BuildingRouteOption[] {
+    return rawOptions.map((opt) => ({
+      ...opt,
+      path: (opt.path || [])
+        .map((p) => ({
+          latitude: Number(p.latitude ?? p.lat),
+          longitude: Number(p.longitude ?? p.lon),
+        }))
+        .filter(
+          (p) =>
+            Number.isFinite(p.latitude) &&
+            Number.isFinite(p.longitude) &&
+            !(p.latitude === 0 && p.longitude === 0),
+        ),
+    }))
   }
 
   /**
@@ -342,6 +390,69 @@ export class TransitService {
   }
 
   /**
+   * Obtine geometria si distanta reala a drumului intre doua puncte folosind profil real pietonal sau auto.
+   * Pentru pietoni foloseste routing.openstreetmap.de/routed-foot (cu alternative si selectia celei mai scurte)
+   * si fallback Valhalla pedestrian (shortest: true). NU foloseste router.project-osrm.org pentru foot
+   * deoarece acel server returneaza doar rute auto.
+   */
+  async getOsrmRouteDetails(
+    fromLat: number,
+    fromLon: number,
+    toLat: number,
+    toLon: number,
+    profile: 'foot' | 'driving' = 'foot',
+  ): Promise<OsrmRouteDetails | null> {
+    const dist = this.getDistanceMeters(fromLat, fromLon, toLat, toLon)
+    if (dist < 25) {
+      return {
+        path: [
+          [fromLat, fromLon],
+          [toLat, toLon],
+        ],
+        distanceMeters: Math.round(dist),
+        durationSeconds: Math.max(1, Math.round(dist / 1.25)),
+      }
+    }
+
+    const cacheKey = `${profile}:${fromLat.toFixed(4)},${fromLon.toFixed(4)}->${toLat.toFixed(4)},${toLon.toFixed(4)}`
+    const cached = this.osrmCache.get(cacheKey)
+    if (cached) {
+      return cached
+    }
+
+    let result: OsrmRouteDetails | null = null
+    if (profile === 'foot') {
+      const footUrl =
+        `https://routing.openstreetmap.de/routed-foot/route/v1/foot/` +
+        `${fromLon},${fromLat};${toLon},${toLat}` +
+        `?overview=full&geometries=geojson&alternatives=true`
+      result = await this.fetchOsrmFootOrCar(footUrl, 5000)
+      if (!result) {
+        result = await this.fetchValhallaPedestrian(fromLat, fromLon, toLat, toLon)
+      }
+    } else {
+      const carUrl =
+        `https://routing.openstreetmap.de/routed-car/route/v1/driving/` +
+        `${fromLon},${fromLat};${toLon},${toLat}` +
+        `?overview=full&geometries=geojson`
+      result = await this.fetchOsrmFootOrCar(carUrl, 5000)
+      if (!result) {
+        const fallbackCarUrl =
+          `https://router.project-osrm.org/route/v1/driving/` +
+          `${fromLon},${fromLat};${toLon},${toLat}` +
+          `?overview=full&geometries=geojson`
+        result = await this.fetchOsrmFootOrCar(fallbackCarUrl, 5000)
+      }
+    }
+
+    if (result && result.path.length >= 2) {
+      this.osrmCache.set(cacheKey, result)
+      return result
+    }
+    return null
+  }
+
+  /**
    * Obtine geometria reala a drumului intre doua puncte folosind OSRM (pietonal sau auto).
    * Returneaza [lat, lon][] sau [] la eroare.
    */
@@ -352,46 +463,185 @@ export class TransitService {
     toLon: number,
     profile: 'foot' | 'driving' = 'foot',
   ): Promise<[number, number][]> {
-    const dist = this.getDistanceMeters(fromLat, fromLon, toLat, toLon)
-    if (dist < 25) {
-      return [
-        [fromLat, fromLon],
-        [toLat, toLon],
-      ]
-    }
+    const details = await this.getOsrmRouteDetails(fromLat, fromLon, toLat, toLon, profile)
+    return details?.path ?? []
+  }
 
-    const cacheKey = `${profile}:${fromLat.toFixed(4)},${fromLon.toFixed(4)}->${toLat.toFixed(4)},${toLon.toFixed(4)}`
-    const cached = this.osrmCache.get(cacheKey)
-    if (cached) {
-      return cached
-    }
-
-    const url =
-      `https://router.project-osrm.org/route/v1/${profile}/` +
-      `${fromLon},${fromLat};${toLon},${toLat}` +
-      `?overview=full&geometries=geojson`
-
-    const timeout = new Promise<null>((resolve) => setTimeout(() => resolve(null), 2000))
+  private async fetchWithTimeout(
+    url: string,
+    init: RequestInit | undefined,
+    timeoutMs: number,
+  ): Promise<Response | null> {
+    const controller = new AbortController()
+    const timeoutId = setTimeout(() => controller.abort(), timeoutMs)
     try {
-      const result = await Promise.race([fetch(url), timeout])
-      if (!result || !(result instanceof Response) || !result.ok) {
-        return []
-      }
-      const data = await result.json()
-      const coords: [number, number][] = data?.routes?.[0]?.geometry?.coordinates
-      if (!coords || coords.length < 2) {
-        return []
-      }
-      const path = this.cleanPolyline(
-        coords.map(([lon, lat]: [number, number]) => [lat, lon] as [number, number]),
-      )
-      if (path.length >= 2) {
-        this.osrmCache.set(cacheKey, path)
-      }
-      return path
+      return await fetch(url, { ...init, signal: controller.signal })
     } catch {
-      return []
+      return null
+    } finally {
+      clearTimeout(timeoutId)
     }
+  }
+
+  private async fetchOsrmFootOrCar(url: string, timeoutMs: number): Promise<OsrmRouteDetails | null> {
+    const response = await this.fetchWithTimeout(url, undefined, timeoutMs)
+    if (!response || !response.ok) {
+      return null
+    }
+    try {
+      const data = await response.json()
+      const routes: Array<{
+        distance?: number
+        duration?: number
+        geometry?: { coordinates?: [number, number][] }
+      }> = Array.isArray(data?.routes) ? data.routes : []
+
+      let best: OsrmRouteDetails | null = null
+      for (const route of routes) {
+        const coords = route?.geometry?.coordinates
+        if (!Array.isArray(coords) || coords.length < 2) {
+          continue
+        }
+        const path = this.cleanPolyline(
+          coords.map(([lon, lat]: [number, number]) => [lat, lon] as [number, number]),
+        )
+        if (path.length < 2) {
+          continue
+        }
+        const distanceMeters =
+          typeof route.distance === 'number' && Number.isFinite(route.distance)
+            ? route.distance
+            : this.getPolylineLengthMeters(path)
+        const durationSeconds =
+          typeof route.duration === 'number' && Number.isFinite(route.duration)
+            ? route.duration
+            : Math.round(distanceMeters / 1.25)
+
+        if (!best || distanceMeters < best.distanceMeters) {
+          best = { path, distanceMeters, durationSeconds }
+        }
+      }
+      return best
+    } catch {
+      return null
+    }
+  }
+
+  private async fetchValhallaPedestrian(
+    fromLat: number,
+    fromLon: number,
+    toLat: number,
+    toLon: number,
+  ): Promise<OsrmRouteDetails | null> {
+    const response = await this.fetchWithTimeout(
+      'https://valhalla1.openstreetmap.de/route',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({
+          locations: [
+            { lat: fromLat, lon: fromLon },
+            { lat: toLat, lon: toLon },
+          ],
+          costing: 'pedestrian',
+          costing_options: {
+            pedestrian: { shortest: true },
+          },
+          alternates: 2,
+          units: 'kilometers',
+        }),
+      },
+      5000,
+    )
+    if (!response || !response.ok) {
+      return null
+    }
+    try {
+      const data = await response.json()
+      type ValhallaTrip = {
+        legs?: Array<{ shape?: string }>
+        summary?: { length?: number; time?: number }
+      }
+      const candidates: ValhallaTrip[] = []
+      if (data?.trip) {
+        candidates.push(data.trip)
+      }
+      if (Array.isArray(data?.alternates)) {
+        for (const alt of data.alternates) {
+          if (alt?.trip) {
+            candidates.push(alt.trip)
+          }
+        }
+      }
+
+      let best: OsrmRouteDetails | null = null
+      for (const trip of candidates) {
+        const legs = Array.isArray(trip.legs) ? trip.legs : []
+        const rawCoords: [number, number][] = []
+        for (const leg of legs) {
+          if (typeof leg?.shape === 'string' && leg.shape.length > 0) {
+            rawCoords.push(...this.decodePolyline6(leg.shape))
+          }
+        }
+        const path = this.cleanPolyline(rawCoords)
+        if (path.length < 2) {
+          continue
+        }
+        const distanceMeters =
+          typeof trip.summary?.length === 'number' && Number.isFinite(trip.summary.length)
+            ? trip.summary.length * 1000
+            : this.getPolylineLengthMeters(path)
+        const durationSeconds =
+          typeof trip.summary?.time === 'number' && Number.isFinite(trip.summary.time)
+            ? trip.summary.time
+            : Math.round(distanceMeters / 1.25)
+
+        if (!best || distanceMeters < best.distanceMeters) {
+          best = { path, distanceMeters, durationSeconds }
+        }
+      }
+      return best
+    } catch {
+      return null
+    }
+  }
+
+  /**
+   * Decodeaza un string encoded polyline cu precizie 1e6 (formatul Valhalla)
+   */
+  private decodePolyline6(encoded: string): [number, number][] {
+    const coordinates: [number, number][] = []
+    let index = 0
+    let lat = 0
+    let lon = 0
+
+    while (index < encoded.length) {
+      let shift = 0
+      let result = 0
+      let byte: number
+      do {
+        byte = encoded.charCodeAt(index++) - 63
+        result |= (byte & 0x1f) << shift
+        shift += 5
+      } while (byte >= 0x20 && index < encoded.length)
+      lat += result & 1 ? ~(result >> 1) : result >> 1
+
+      shift = 0
+      result = 0
+      do {
+        byte = encoded.charCodeAt(index++) - 63
+        result |= (byte & 0x1f) << shift
+        shift += 5
+      } while (byte >= 0x20 && index < encoded.length)
+      lon += result & 1 ? ~(result >> 1) : result >> 1
+
+      coordinates.push([lat / 1e6, lon / 1e6])
+    }
+
+    return coordinates
   }
 
   /**

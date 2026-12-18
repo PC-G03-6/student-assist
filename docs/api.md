@@ -10,6 +10,7 @@ Base path: `/api`. All JSON field names are camelCase.
 | GET | `/api/transit/stops` | All transit stops | none |
 | GET | `/api/transit/routes` | All transit routes | none |
 | GET | `/api/transit/vehicles` | Live vehicle positions | `activeOnly` (optional, boolean) |
+| GET | `/api/transit/route` | Direct transit options and estimated time between two coordinates | `fromLat`, `fromLon`, `toLat`, `toLon` (required) |
 | GET | `/api/buildings` | All known UBB buildings with coordinates | none |
 | GET | `/api/buildings/{id}/route` | Transit options and estimated time from a point to a building | `id` (path), `fromLat`, `fromLon` (required) |
 | POST | `/api/auth/register` | Create a new student account and issue access + refresh tokens | JSON body |
@@ -158,6 +159,36 @@ Returns live vehicle positions.
 ```
 
 Without `activeOnly`, the response is the raw Tranzy data. In practice `routeId`, `tripId`, `latitude`, `longitude` and `speed` can be `null`, and some timestamps are old.
+
+### GET /api/transit/route
+
+Returns up to three direct transit lines between two coordinate pairs, fastest first. Uses the same routing engine and `RouteOption` schema as `GET /api/buildings/{id}/route`, so it can route to student spots, POIs, stops, or arbitrary coordinates.
+
+| Query param | Type | Required | Description |
+|---|---|---|---|
+| `fromLat` | number | yes | Latitude of the origin, between -90 and 90 |
+| `fromLon` | number | yes | Longitude of the origin, between -180 and 180 |
+| `toLat` | number | yes | Latitude of the destination, between -90 and 90 |
+| `toLon` | number | yes | Longitude of the destination, between -180 and 180 |
+
+Example: `GET /api/transit/route?fromLat=46.7662&fromLon=23.5754&toLat=46.77481&toLon=23.5873`
+
+```json
+{
+  "origin": { "latitude": 46.7662, "longitude": 23.5754 },
+  "destination": { "latitude": 46.77481, "longitude": 23.5873 },
+  "directDistanceMeters": 1317,
+  "walkOnlyMinutes": 23,
+  "options": []
+}
+```
+
+#### Errors
+
+| Status | Meaning |
+|---|---|
+| 400 | Missing or out of range coordinate parameter |
+| 502, 503 | Tranzy error, see above |
 
 ## Buildings
 
