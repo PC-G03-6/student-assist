@@ -5,16 +5,15 @@ import {
   ArrowRight,
   Building2,
   Bus,
-  Clock,
   Compass,
-  Footprints,
-  GraduationCap,
   MapPin,
   Search,
   Sparkles,
   X,
 } from 'lucide-vue-next'
+import TransitDirectionsHeader from '../components/map/TransitDirectionsHeader.vue'
 import TransitMap from '../components/map/TransitMap.vue'
+import TransitRouteSheet from '../components/map/TransitRouteSheet.vue'
 import type {
   AlternativeRouteOverlay,
   BuildingRouteOption,
@@ -34,7 +33,7 @@ const scheduleStore = useScheduleStore()
 const spotsStore = useSpotsStore()
 
 const selectedLine = ref('all')
-const showFacultyPois = ref(true)
+const showFacultyPois = ref(false)
 const showStudentSpots = ref(false)
 
 // Cautare & Destinatie
@@ -46,6 +45,7 @@ const selectedLineInfo = ref<DestinationItem | null>(null)
 
 const routeOptions = ref<BuildingRouteOption[]>([])
 const selectedOptionIndex = ref(0)
+const lastTransitOptionIndex = ref(0)
 const walkOnlySummary = ref<{ distanceMeters: number; minutes: number } | null>(null)
 const activeRouteData = ref<RenderedRouteData | null>(null)
 const isCalculatingRoute = ref(false)
@@ -53,14 +53,34 @@ const routeError = ref<string | null>(null)
 
 let routeRequestId = 0
 
-const activeRoute = computed<BuildingRouteOption | null>(() =>
-  selectedOptionIndex.value >= 0
-    ? routeOptions.value[selectedOptionIndex.value] ?? null
-    : null,
-)
+const travelMode = computed<'transit' | 'walk'>(() => {
+  if (selectedOptionIndex.value === -1) return 'walk'
+  if (routeOptions.value.length === 0 && activeRouteData.value?.mode === 'walk') return 'walk'
+  return 'transit'
+})
 
-const alternativeRouteOverlays = computed<AlternativeRouteOverlay[]>(() =>
-  routeOptions.value
+const fastestTransitMinutes = computed<number | null>(() => {
+  if (routeOptions.value.length === 0) return null
+  return Math.min(...routeOptions.value.map((o) => o.totalMinutes))
+})
+
+const nextClassNote = computed<string | null>(() => {
+  const rec = matchingNextClass.value
+  if (!rec) return null
+  return `Urm. curs: ${rec.classEvent.subject} (${rec.classEvent.time}) · Pornește la ${rec.leaveAtTime}`
+})
+
+const nextClassOptionLabel = computed<string | null>(() => {
+  const rec = scheduleStore.nextClassRecommendation
+  if (!rec) return null
+  const place = rec.buildingPoi?.shortName || rec.classEvent.building
+  const startTime = rec.classEvent.time.split('-')[0]?.trim() || rec.classEvent.time
+  return startTime ? `${place} · ${startTime}` : place
+})
+
+const alternativeRouteOverlays = computed<AlternativeRouteOverlay[]>(() => {
+  if (travelMode.value !== 'transit') return []
+  return routeOptions.value
     .map((opt, index) => {
       if (index === selectedOptionIndex.value) return null
       const cleaned = transitService.cleanPolyline(
@@ -76,33 +96,27 @@ const alternativeRouteOverlays = computed<AlternativeRouteOverlay[]>(() =>
         path: cleaned,
       }
     })
-    .filter((item): item is AlternativeRouteOverlay => item !== null),
-)
+    .filter((item): item is AlternativeRouteOverlay => item !== null)
+})
 
 const transitMapRef = ref<InstanceType<typeof TransitMap> | null>(null)
 const locationState = ref<'requesting' | 'active' | 'denied' | 'unavailable'>('requesting')
 const userCoords = ref<{ latitude: number; longitude: number } | null>(null)
+const userIsSimulated = ref(false)
 const lastRoutedCoords = ref<{
   latitude: number
   longitude: number
 } | null>(null)
 
-function formatClockTime(offsetMinutes: number): string {
-  const now = new Date()
-  const target = new Date(now.getTime() + offsetMinutes * 60000)
-  const hh = String(target.getHours()).padStart(2, '0')
-  const mm = String(target.getMinutes()).padStart(2, '0')
-  return `${hh}:${mm}`
-}
-
-function getVehicleTypeLabel(routeType?: number): string {
-  if (routeType === 11) return 'troleibuzul'
-  if (routeType === 0) return 'tramvaiul'
-  return 'autobuzul'
-}
+const originLabel = computed(() => {
+  if (!userCoords.value) {
+    return locationState.value === 'requesting' ? 'Se localizează...' : 'Locație indisponibilă'
+  }
+  return userIsSimulated.value ? 'Hasdeu (Demo)' : 'Locația ta'
+})
 
 function resolveLineColor(_lineName?: string): string {
-  return '#7c3aed'
+  return '#2563eb'
 }
 
 async function performDestinationSearch(rawQuery: string): Promise<DestinationItem[]> {
@@ -177,6 +191,7 @@ function handleLocationStateChange(state: 'requesting' | 'active' | 'denied' | '
 
 function handleUserLocated(loc: UserLocation) {
   userCoords.value = { latitude: loc.latitude, longitude: loc.longitude }
+  userIsSimulated.value = Boolean(loc.isSimulated)
   locationState.value = 'active'
   if (!selectedDestination.value) return
 
@@ -393,6 +408,7 @@ async function selectRouteOption(index: number) {
   const opt = routeOptions.value[index]
   if (!opt) return
   selectedOptionIndex.value = index
+  lastTransitOptionIndex.value = index
   const reqId = ++routeRequestId
   isCalculatingRoute.value = true
   try {
@@ -401,6 +417,18 @@ async function selectRouteOption(index: number) {
     if (reqId === routeRequestId) {
       isCalculatingRoute.value = false
     }
+  }
+}
+
+function handleTravelModeChange(mode: 'transit' | 'walk') {
+  if (mode === 'walk') {
+    void selectWalkOption()
+  } else if (routeOptions.value.length > 0) {
+    const safeIdx =
+      lastTransitOptionIndex.value >= 0 && lastTransitOptionIndex.value < routeOptions.value.length
+        ? lastTransitOptionIndex.value
+        : 0
+    void selectRouteOption(safeIdx)
   }
 }
 
@@ -447,7 +475,6 @@ function handlePoiSelect(poi: FacultyPoi) {
 }
 
 function handleSpotSelect(spot: StudentSpot) {
-  showStudentSpots.value = true
   handleSelectDestination({
     id: spot.id,
     type: 'spot',
@@ -525,7 +552,8 @@ async function applyRouteQuery() {
         spotId: spot.id,
         address: spot.address,
       })
-      showStudentSpots.value = true
+      showStudentSpots.value = false
+      showFacultyPois.value = false
       return
     }
   }
@@ -598,6 +626,7 @@ function clearDestination() {
   isSearchFocused.value = false
   routeOptions.value = []
   selectedOptionIndex.value = 0
+  lastTransitOptionIndex.value = 0
   walkOnlySummary.value = null
   activeRouteData.value = null
   routeError.value = null
@@ -633,6 +662,11 @@ watch(
       :show-faculty-pois="showFacultyPois"
       :student-spots="spotsStore.spots"
       :show-student-spots="showStudentSpots"
+      :has-directions="Boolean(selectedDestination && !isSearchFocused)"
+      :next-class-label="nextClassOptionLabel"
+      @update:show-faculty-pois="showFacultyPois = $event"
+      @update:show-student-spots="showStudentSpots = $event"
+      @route-to-next-class="routeToNextClass"
       @user-located="handleUserLocated"
       @location-state-change="handleLocationStateChange"
       @stop-select="handleStopSelect"
@@ -641,63 +675,44 @@ watch(
       @select-alternative="selectRouteOption"
     />
 
-    <!-- Bara de cautare plutitoare sus -->
+    <!-- Bara de cautare / Directii Google Maps sus -->
     <div class="search-floating-wrapper">
-      <div class="search-bar-shell" :class="{ 'is-active': isSearchFocused }">
-        <Search :size="18" :stroke-width="2.5" class="search-icon" />
-        <input
-          v-model="searchQuery"
-          type="text"
-          class="search-input"
-          placeholder="Cauta o destinatie (ex: FSEGA, Memo, Zorilor)..."
-          @focus="onSearchFocus"
-          @input="onSearchInput"
-        />
-        <button
-          v-if="searchQuery || selectedDestination || selectedLineInfo"
-          type="button"
-          class="search-clear-btn"
-          aria-label="Sterge cautarea"
-          @click="clearDestination"
-        >
-          <X :size="16" :stroke-width="2.5" />
-        </button>
-      </div>
+      <TransitDirectionsHeader
+        v-if="selectedDestination && !isSearchFocused"
+        :origin-label="originLabel"
+        :destination-title="selectedDestination.title"
+        :travel-mode="travelMode"
+        :fastest-transit-minutes="fastestTransitMinutes"
+        :walk-minutes="walkOnlySummary?.minutes ?? null"
+        :has-transit-options="routeOptions.length > 0"
+        :next-class-note="nextClassNote"
+        @back="clearDestination"
+        @edit-destination="onSearchFocus"
+        @update:travel-mode="handleTravelModeChange"
+      />
 
-      <!-- Pastile de straturi POI & Urmatorul curs -->
-      <div v-if="!isSearchFocused" class="map-layer-pills">
-        <button
-          type="button"
-          class="layer-pill"
-          :class="{ active: showFacultyPois }"
-          @click="showFacultyPois = !showFacultyPois"
-        >
-          <GraduationCap :size="13" :stroke-width="2.3" />
-          <span>Cladiri UBB</span>
-        </button>
-
-        <button
-          type="button"
-          class="layer-pill spot-pill"
-          :class="{ active: showStudentSpots }"
-          @click="showStudentSpots = !showStudentSpots"
-        >
-          <Sparkles :size="13" :stroke-width="2.3" />
-          <span>Locatii studenti</span>
-        </button>
-
-        <button
-          v-if="scheduleStore.nextClassRecommendation"
-          type="button"
-          class="layer-pill next-class-pill"
-          @click="routeToNextClass"
-        >
-          <Clock :size="13" :stroke-width="2.3" />
-          <span>
-            Urm. curs: {{ scheduleStore.nextClassRecommendation.buildingPoi?.shortName || scheduleStore.nextClassRecommendation.classEvent.building }}
-          </span>
-        </button>
-      </div>
+      <template v-else>
+        <div class="search-bar-shell" :class="{ 'is-active': isSearchFocused }">
+          <Search :size="18" :stroke-width="2.5" class="search-icon" />
+          <input
+            v-model="searchQuery"
+            type="text"
+            class="search-input"
+            placeholder="Caută o destinație (ex: FSEGA, Memo, Zorilor)..."
+            @focus="onSearchFocus"
+            @input="onSearchInput"
+          />
+          <button
+            v-if="searchQuery || selectedDestination || selectedLineInfo"
+            type="button"
+            class="search-clear-btn"
+            aria-label="Șterge căutarea"
+            @click="clearDestination"
+          >
+            <X :size="16" :stroke-width="2.5" />
+          </button>
+        </div>
+      </template>
 
       <!-- Banner cerere locatie reala cand accesul este blocat sau indisponibil -->
       <div
@@ -708,15 +723,15 @@ watch(
           <strong>
             {{
               locationState === 'denied'
-                ? 'Accesul la locatie este blocat in browser.'
-                : 'Locatia in timp real este indisponibila.'
+                ? 'Accesul la locație este blocat în browser.'
+                : 'Locația în timp real este indisponibilă.'
             }}
           </strong>
           <span v-if="locationState === 'denied'" class="location-prompt-hint">
-            Apasa pe iconita de langa bara de adresa (URL) &rarr; Permisiuni / Locatie &rarr; Permite (sau Reseteaza), apoi reincearca.
+            Apasă pe iconița de lângă bara de adresă (URL) &rarr; Permisiuni / Locație &rarr; Permite (sau Resetează), apoi reîncearcă.
           </span>
           <span v-else class="location-prompt-hint">
-            Verifica daca serviciul de localizare (GPS / Location Services) este activ pe dispozitiv, apoi reincearca.
+            Verifică dacă serviciul de localizare (GPS / Location Services) este activ pe dispozitiv, apoi reîncearcă.
           </span>
         </div>
         <div class="location-banner-actions">
@@ -725,14 +740,14 @@ watch(
             class="location-prompt-btn"
             @click="transitMapRef?.requestLocation()"
           >
-            Reincearca
+            Reîncearcă
           </button>
           <button
             type="button"
             class="location-demo-btn"
             @click="useDemoLocation"
           >
-            Hasdeu (Demo)
+            Hașdeu (Demo)
           </button>
         </div>
       </div>
@@ -740,9 +755,9 @@ watch(
       <!-- Dropdown rezultate instantanee -->
       <div v-if="isSearchFocused && searchResults.length > 0" class="search-dropdown-menu">
         <div class="dropdown-top-row">
-          <span>Destinatii Cluj-Napoca</span>
+          <span>Destinații Cluj-Napoca</span>
           <button type="button" class="close-btn" @click="isSearchFocused = false">
-            Inchide
+            Închide
           </button>
         </div>
         <div class="dropdown-scroll-area">
@@ -770,211 +785,26 @@ watch(
       </div>
     </div>
 
-    <!-- Sheet / Card plutitor jos cu ruta calculata -->
+    <!-- Sheet Google Maps jos cu lista de rute & timeline pas cu pas -->
     <transition name="sheet-slide">
-      <div v-if="selectedDestination" class="route-sheet-card">
-        <div class="sheet-header">
-          <div class="sheet-title-info">
-            <span class="sheet-badge">
-              {{ activeRouteData?.mode === 'walk' ? 'Traseu pietonal' : 'Ruta calculata' }}
-            </span>
-            <h3 class="sheet-dest-title">{{ selectedDestination.title }}</h3>
-            <p class="sheet-dest-subtitle">{{ selectedDestination.subtitle }}</p>
-            <p v-if="matchingNextClass" class="next-class-inline-pill">
-              <Clock :size="12" :stroke-width="2.3" />
-              <span>
-                Urmatorul curs: {{ matchingNextClass.classEvent.subject }} ({{ matchingNextClass.classEvent.time }}) • Porneste la {{ matchingNextClass.leaveAtTime }}
-              </span>
-            </p>
-          </div>
-          <button type="button" class="sheet-dismiss-btn" title="Inchide ruta" @click="clearDestination">
-            <X :size="18" :stroke-width="2.5" />
-          </button>
-        </div>
-
-        <!-- Selector rute alternative (tranzit + optiune pe jos) -->
-        <div v-if="userCoords && routeOptions.length > 0" class="route-options-pills">
-          <button
-            v-for="(opt, idx) in routeOptions"
-            :key="`${opt.routeId}-${idx}`"
-            type="button"
-            class="option-pill"
-            :class="{ active: idx === selectedOptionIndex }"
-            @click="selectRouteOption(idx)"
-          >
-            <span
-              class="option-color-dot"
-              :style="{ backgroundColor: resolveLineColor(opt.routeShortName) }"
-            />
-            <span>Linia {{ opt.routeShortName }}</span>
-            <span class="option-pill-time">~{{ opt.totalMinutes }} min</span>
-            <span v-if="opt.liveEstimate" class="option-live-dot" title="Timp real GPS">●</span>
-          </button>
-
-          <button
-            v-if="walkOnlySummary"
-            type="button"
-            class="option-pill"
-            :class="{ active: selectedOptionIndex === -1 }"
-            @click="selectWalkOption"
-          >
-            <Footprints :size="12" :stroke-width="2.5" />
-            <span>Pe jos</span>
-            <span class="option-pill-time">~{{ walkOnlySummary.minutes }} min</span>
-          </button>
-        </div>
-
-        <!-- Cerere locatie in timp real daca nu exista inca un fix GPS -->
-        <div v-if="!userCoords" class="route-summary-row location-waiting-row">
-          <div class="summary-time">
-            <span class="summary-minutes">
-              {{
-                locationState === 'requesting'
-                  ? 'Se solicita locatia ta in timp real...'
-                  : locationState === 'denied'
-                    ? 'Accesul la locatie este blocat in browser.'
-                    : 'Locatia in timp real este necesara'
-              }}
-            </span>
-            <span class="summary-sub">
-              {{
-                locationState === 'requesting'
-                  ? 'Accepta permisiunea de localizare in browser pentru a calcula ruta'
-                  : locationState === 'denied'
-                    ? 'Apasa pe iconita de langa bara de adresa (URL) → Permisiuni / Locatie → Permite (sau Reseteaza), apoi reincearca.'
-                    : 'Verifica daca serviciul de localizare (GPS / Location Services) este activ pe dispozitiv, apoi reincearca.'
-              }}
-            </span>
-          </div>
-          <div class="location-banner-actions">
-            <button
-              v-if="locationState === 'denied' || locationState === 'unavailable'"
-              type="button"
-              class="location-prompt-btn"
-              @click="transitMapRef?.requestLocation()"
-            >
-              Reincearca
-            </button>
-            <button
-              type="button"
-              class="location-demo-btn"
-              @click="useDemoLocation"
-            >
-              Foloseste Hasdeu (Demo)
-            </button>
-          </div>
-        </div>
-
-        <!-- Stare de incarcare initiala -->
-        <div
-          v-else-if="isCalculatingRoute && !activeRoute && activeRouteData?.mode !== 'walk'"
-          class="route-summary-row"
-        >
-          <div class="summary-time">
-            <span class="summary-minutes">Se calculeaza cea mai buna ruta...</span>
-            <span class="summary-sub">Verificam liniile si vehiculele live</span>
-          </div>
-        </div>
-
-        <!-- Varianta cu transport in comun -->
-        <template v-if="activeRoute">
-          <div class="route-summary-row">
-            <div class="summary-time">
-              <span class="summary-minutes">~{{ activeRoute.totalMinutes }} min</span>
-              <span class="summary-sub">
-                {{ isCalculatingRoute ? 'Se incarca traseul...' : 'cu transportul in comun' }}
-              </span>
-            </div>
-            <div v-if="activeRoute.routeShortName" class="summary-line-badge">
-              <Bus :size="14" :stroke-width="2.5" />
-              <span>Linia {{ activeRoute.routeShortName }}</span>
-            </div>
-          </div>
-
-          <div class="sheet-steps-list">
-            <div class="step-entry">
-              <span class="step-point walk" />
-              <div class="step-content">
-                <span class="step-time-badge">{{ formatClockTime(0) }}</span>
-                <p class="step-description">
-                  Mers pe jos spre <strong>{{ activeRoute.boardStop.stopName }}</strong>
-                  ({{ activeRoute.walkToStopMinutes }} min • {{ activeRoute.boardStop.walkMeters }} m)
-                </p>
-              </div>
-            </div>
-
-            <div class="step-entry">
-              <span class="step-point bus" />
-              <div class="step-content">
-                <span class="step-time-badge">{{ formatClockTime(activeRoute.walkToStopMinutes) }}</span>
-                <p class="step-description">
-                  Ia {{ getVehicleTypeLabel(activeRoute.routeType) }}
-                  <strong>Linia {{ activeRoute.routeShortName }}</strong>
-                  ({{ activeRoute.rideMinutes }} min)
-                  <span v-if="activeRoute.liveEstimate" class="step-live-dot">
-                    ● Live GPS{{ activeRoute.vehicleLabel ? ` #${activeRoute.vehicleLabel}` : '' }}
-                  </span>
-                </p>
-              </div>
-            </div>
-
-            <div class="step-entry">
-              <span class="step-point finish" />
-              <div class="step-content">
-                <span class="step-time-badge">{{ formatClockTime(activeRoute.totalMinutes) }}</span>
-                <p class="step-description">
-                  Coborare la <strong>{{ activeRoute.alightStop.stopName }}</strong>, apoi
-                  {{ activeRoute.walkToBuildingMinutes }} min pe jos pana la
-                  <strong>{{ selectedDestination.title }}</strong>
-                </p>
-              </div>
-            </div>
-          </div>
-        </template>
-
-        <!-- Varianta doar pe jos -->
-        <template v-else-if="activeRouteData?.mode === 'walk'">
-          <div class="route-summary-row">
-            <div class="summary-time">
-              <span class="summary-minutes">~{{ walkOnlySummary?.minutes || 5 }} min</span>
-              <span class="summary-sub">
-                {{
-                  routeError
-                    ? routeError
-                    : walkOnlySummary
-                      ? `${walkOnlySummary.distanceMeters} m pe jos`
-                      : 'mers pe jos'
-                }}
-              </span>
-            </div>
-            <div class="summary-line-badge walk-badge">
-              <Footprints :size="14" :stroke-width="2.5" />
-              <span>Pe jos</span>
-            </div>
-          </div>
-
-          <div class="sheet-steps-list">
-            <div class="step-entry">
-              <span class="step-point walk" />
-              <div class="step-content">
-                <span class="step-time-badge">{{ formatClockTime(0) }}</span>
-                <p class="step-description">
-                  Mers pe jos direct spre <strong>{{ selectedDestination.title }}</strong>
-                </p>
-              </div>
-            </div>
-            <div class="step-entry">
-              <span class="step-point finish" />
-              <div class="step-content">
-                <span class="step-time-badge">{{ formatClockTime(walkOnlySummary?.minutes || 5) }}</span>
-                <p class="step-description">
-                  Sosire la destinatie
-                </p>
-              </div>
-            </div>
-          </div>
-        </template>
-      </div>
+      <TransitRouteSheet
+        v-if="selectedDestination"
+        :destination="selectedDestination"
+        :travel-mode="travelMode"
+        :route-options="routeOptions"
+        :selected-option-index="selectedOptionIndex"
+        :walk-only-summary="walkOnlySummary"
+        :has-user-coords="Boolean(userCoords)"
+        :location-state="locationState"
+        :is-calculating="isCalculatingRoute"
+        :route-error="routeError"
+        :origin-label="originLabel"
+        :has-next-class-note="Boolean(nextClassNote)"
+        @select-option="selectRouteOption"
+        @switch-to-walk="selectWalkOption"
+        @request-location="transitMapRef?.requestLocation()"
+        @use-demo-location="useDemoLocation"
+      />
     </transition>
 
     <!-- Card compact pentru modul de inspectie linie -->
@@ -982,11 +812,11 @@ watch(
       <div v-if="selectedLineInfo && !selectedDestination" class="route-sheet-card line-inspect-card">
         <div class="sheet-header line-inspect-header">
           <div class="sheet-title-info">
-            <span class="sheet-badge">Inspectie linie CTP</span>
+            <span class="sheet-badge">Inspecție linie CTP</span>
             <h3 class="sheet-dest-title">{{ selectedLineInfo.title }}</h3>
             <p class="sheet-dest-subtitle">{{ selectedLineInfo.subtitle }}</p>
           </div>
-          <button type="button" class="sheet-dismiss-btn" title="Inchide linia" @click="clearDestination">
+          <button type="button" class="sheet-dismiss-btn" title="Închide linia" @click="clearDestination">
             <X :size="18" :stroke-width="2.5" />
           </button>
         </div>
@@ -1009,9 +839,9 @@ watch(
 /* Floating Search Bar (Top) */
 .search-floating-wrapper {
   position: absolute;
-  top: 14px;
-  left: 14px;
-  right: 14px;
+  top: calc(12px + var(--safe-top));
+  left: 12px;
+  right: 12px;
   max-width: 480px;
   margin: 0 auto;
   z-index: 1000;
@@ -1021,19 +851,20 @@ watch(
   display: flex;
   align-items: center;
   gap: 10px;
-  background: rgba(255, 255, 255, 0.95);
+  min-height: 46px;
+  background: var(--color-surface-glass);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
   border: 1px solid var(--color-border);
-  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.1);
+  box-shadow: var(--shadow-card);
   border-radius: var(--radius-full);
-  padding: 8px 16px;
+  padding: 8px 14px;
   transition: all 0.2s ease;
 }
 
 .search-bar-shell.is-active {
-  border-color: #2563eb;
-  box-shadow: 0 4px 20px rgba(37, 99, 235, 0.18);
+  border-color: var(--color-border-dark);
+  box-shadow: var(--shadow-card);
 }
 
 .search-icon {
@@ -1058,6 +889,8 @@ watch(
 }
 
 .search-clear-btn {
+  width: 32px;
+  height: 32px;
   background: none;
   border: none;
   cursor: pointer;
@@ -1065,9 +898,9 @@ watch(
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 4px;
   border-radius: var(--radius-full);
-  transition: color 0.15s ease;
+  transition: color 0.15s ease, background-color 0.15s ease;
+  flex-shrink: 0;
 }
 
 .search-clear-btn:hover {
@@ -1080,11 +913,11 @@ watch(
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  background: rgba(255, 255, 255, 0.96);
+  background: var(--color-surface-glass-strong);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
-  border: 1px solid #bfdbfe;
-  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.1);
+  border: 1px solid var(--badge-social-border);
+  box-shadow: var(--shadow-card);
   border-radius: var(--radius-md);
   padding: 8px 12px;
   font-size: 0.74rem;
@@ -1107,8 +940,8 @@ watch(
 .location-prompt-btn {
   flex-shrink: 0;
   border: none;
-  background-color: #2563eb;
-  color: #ffffff;
+  background-color: var(--color-primary);
+  color: var(--color-text-inverse);
   font-size: 0.72rem;
   font-weight: 700;
   padding: 6px 10px;
@@ -1118,7 +951,7 @@ watch(
 }
 
 .location-prompt-btn:hover {
-  background-color: #1d4ed8;
+  background-color: var(--color-primary-light);
 }
 
 .location-banner-actions {
@@ -1130,9 +963,9 @@ watch(
 
 .location-demo-btn {
   flex-shrink: 0;
-  border: 1px solid #cbd5e1;
-  background-color: #ffffff;
-  color: #0f172a;
+  border: 1px solid var(--color-border-dark);
+  background-color: var(--color-surface);
+  color: var(--color-text-main);
   font-size: 0.72rem;
   font-weight: 700;
   padding: 6px 10px;
@@ -1141,69 +974,7 @@ watch(
 }
 
 .location-demo-btn:hover {
-  background-color: #f1f5f9;
-}
-
-.map-layer-pills {
-  display: flex;
-  gap: 6px;
-  margin-top: 8px;
-  overflow-x: auto;
-  scrollbar-width: none;
-  padding-bottom: 2px;
-}
-
-.map-layer-pills::-webkit-scrollbar {
-  display: none;
-}
-
-.layer-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 6px 11px;
-  border-radius: var(--radius-full);
-  border: 1px solid var(--color-border);
-  background: rgba(255, 255, 255, 0.94);
-  backdrop-filter: blur(8px);
-  color: var(--color-text-secondary);
-  font-size: 0.73rem;
-  font-weight: 700;
-  cursor: pointer;
-  white-space: nowrap;
-  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08);
-  flex-shrink: 0;
-}
-
-.layer-pill.active {
-  background: #eff6ff;
-  border-color: #93c5fd;
-  color: #1d4ed8;
-}
-
-.layer-pill.spot-pill.active {
-  background: #fff7ed;
-  border-color: #fdba74;
-  color: #c2410c;
-}
-
-.layer-pill.next-class-pill {
-  background: #f5f3ff;
-  border-color: #ddd6fe;
-  color: #6d28d9;
-}
-
-.next-class-inline-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  margin: 5px 0 0;
-  padding: 4px 8px;
-  border-radius: var(--radius-sm);
-  background: #f5f3ff;
-  color: #6d28d9;
-  font-size: 0.7rem;
-  font-weight: 700;
+  background-color: var(--color-surface-hover);
 }
 
 .location-waiting-row {
@@ -1216,12 +987,12 @@ watch(
   top: calc(100% + 8px);
   left: 0;
   right: 0;
-  background: #ffffff;
+  background: var(--color-surface);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
-  box-shadow: 0 8px 30px rgba(15, 23, 42, 0.15);
+  box-shadow: var(--shadow-floating);
   overflow: hidden;
-  max-height: 340px;
+  max-height: min(360px, 55dvh);
   display: flex;
   flex-direction: column;
 }
@@ -1231,7 +1002,7 @@ watch(
   justify-content: space-between;
   align-items: center;
   padding: 8px 14px;
-  background-color: #f8fafc;
+  background-color: var(--color-bg);
   border-bottom: 1px solid var(--color-border);
   font-size: 0.72rem;
   font-weight: 700;
@@ -1242,7 +1013,7 @@ watch(
   background: none;
   border: none;
   font-size: 0.72rem;
-  color: #2563eb;
+  color: var(--color-accent);
   font-weight: 600;
   cursor: pointer;
 }
@@ -1254,6 +1025,7 @@ watch(
 
 .result-row {
   width: 100%;
+  min-height: 52px;
   display: flex;
   align-items: center;
   gap: 12px;
@@ -1262,7 +1034,7 @@ watch(
   background: none;
   cursor: pointer;
   text-align: left;
-  border-bottom: 1px solid #f1f5f9;
+  border-bottom: 1px solid var(--color-border-subtle);
   transition: background-color 0.15s ease;
 }
 
@@ -1271,7 +1043,7 @@ watch(
 }
 
 .result-row:hover {
-  background-color: #f8fafc;
+  background-color: var(--color-surface-hover);
 }
 
 .type-avatar {
@@ -1285,28 +1057,28 @@ watch(
 }
 
 .type-avatar.building {
-  background-color: #eff6ff;
-  color: #2563eb;
+  background-color: var(--badge-social-bg);
+  color: var(--badge-social-text);
 }
 
 .type-avatar.stop {
-  background-color: #f0fdf4;
-  color: #16a34a;
+  background-color: var(--badge-curs-bg);
+  color: var(--badge-curs-text);
 }
 
 .type-avatar.line {
-  background-color: #f5f3ff;
-  color: #7c3aed;
+  background-color: var(--badge-bus-bg);
+  color: var(--badge-bus-text);
 }
 
 .type-avatar.poi {
-  background-color: #ecfdf5;
-  color: #047857;
+  background-color: var(--badge-curs-bg);
+  color: var(--badge-curs-text);
 }
 
 .type-avatar.spot {
-  background-color: #fff7ed;
-  color: #c2410c;
+  background-color: var(--badge-spot-bg);
+  color: var(--badge-spot-text);
 }
 
 .result-text {
@@ -1339,19 +1111,31 @@ watch(
 /* Floating Bottom Route Sheet */
 .route-sheet-card {
   position: absolute;
-  bottom: 84px;
-  left: 14px;
-  right: 14px;
+  bottom: calc(70px + var(--safe-bottom));
+  left: 12px;
+  right: 12px;
   max-width: 480px;
+  max-height: 58dvh;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
   margin: 0 auto;
-  background: rgba(255, 255, 255, 0.98);
+  background: var(--color-surface-glass-strong);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
   border: 1px solid var(--color-border);
-  box-shadow: 0 8px 30px rgba(15, 23, 42, 0.18);
+  box-shadow: var(--shadow-floating);
   border-radius: var(--radius-lg);
-  padding: 14px 16px;
+  padding: 10px 16px 14px;
   z-index: 1000;
+}
+
+.sheet-handle {
+  width: 36px;
+  height: 4px;
+  border-radius: var(--radius-full);
+  background: var(--color-border-dark);
+  margin: 0 auto 10px;
+  flex-shrink: 0;
 }
 
 .line-inspect-header {
@@ -1379,8 +1163,8 @@ watch(
   font-weight: 800;
   text-transform: uppercase;
   letter-spacing: 0.04em;
-  color: #2563eb;
-  background-color: #eff6ff;
+  color: var(--badge-social-text);
+  background-color: var(--badge-social-bg);
   padding: 2px 7px;
   border-radius: var(--radius-full);
   margin-bottom: 4px;
@@ -1403,195 +1187,29 @@ watch(
 }
 
 .sheet-dismiss-btn {
-  background: none;
+  width: 34px;
+  height: 34px;
+  background: var(--color-surface-hover);
   border: none;
   cursor: pointer;
   color: var(--color-text-muted);
-  padding: 4px;
   border-radius: var(--radius-full);
   display: flex;
   align-items: center;
   justify-content: center;
-}
-
-.sheet-dismiss-btn:hover {
-  color: var(--color-text-main);
-  background-color: #f1f5f9;
-}
-
-/* Route options pills */
-.route-options-pills {
-  display: flex;
-  gap: 6px;
-  overflow-x: auto;
-  margin-bottom: 10px;
-  padding-bottom: 2px;
-}
-
-.option-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 5px 10px;
-  border-radius: var(--radius-full);
-  border: 1px solid #e2e8f0;
-  background: #f8fafc;
-  color: var(--color-text-main);
-  font-size: 0.72rem;
-  font-weight: 700;
-  cursor: pointer;
-  white-space: nowrap;
-  transition: all 0.15s ease;
-}
-
-.option-pill.active {
-  background: #eff6ff;
-  border-color: #2563eb;
-  color: #1d4ed8;
-}
-
-.option-pill-time {
-  color: var(--color-text-muted);
-  font-weight: 600;
-}
-
-.option-pill.active .option-pill-time {
-  color: #2563eb;
-}
-
-.option-color-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
   flex-shrink: 0;
+  transition: transform 0.12s ease, background-color 0.15s ease, color 0.15s ease;
 }
 
-.option-live-dot {
-  color: #047857;
-  font-size: 0.6rem;
-  line-height: 1;
+.sheet-dismiss-btn:active {
+  transform: scale(0.92);
 }
 
-/* Route summary strip */
-.route-summary-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  background-color: #f8fafc;
-  border: 1px solid #e2e8f0;
-  border-radius: var(--radius-md);
-  padding: 8px 12px;
-  margin-bottom: 12px;
-}
-
-.summary-time {
-  display: flex;
-  flex-direction: column;
-}
-
-.summary-minutes {
-  font-size: 1.05rem;
-  font-weight: 800;
-  color: var(--color-text-main);
-}
-
-.summary-sub {
-  font-size: 0.68rem;
-  color: var(--color-text-muted);
-}
-
-.summary-line-badge {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  padding: 4px 10px;
-  background: var(--badge-bus-bg);
-  color: var(--badge-bus-text);
-  border-radius: var(--radius-full);
-  font-size: 0.78rem;
-  font-weight: 800;
-}
-
-.summary-line-badge.walk-badge {
-  background: #eff6ff;
-  color: #1d4ed8;
-}
-
-/* Steps list */
-.sheet-steps-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  position: relative;
-  padding-left: 14px;
-}
-
-.sheet-steps-list::before {
-  content: '';
-  position: absolute;
-  left: 4px;
-  top: 6px;
-  bottom: 6px;
-  width: 2px;
-  background: #cbd5e1;
-}
-
-.step-entry {
-  display: flex;
-  align-items: baseline;
-  position: relative;
-}
-
-.step-point {
-  position: absolute;
-  left: -14px;
-  top: 5px;
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  background: #ffffff;
-  border: 2px solid #64748b;
-}
-
-.step-point.walk {
-  border-color: #94a3b8;
-}
-
-.step-point.bus {
-  border-color: var(--badge-bus-text);
-  background: var(--badge-bus-text);
-}
-
-.step-point.finish {
-  border-color: #ef4444;
-  background: #ef4444;
-}
-
-.step-content {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  font-size: 0.78rem;
-}
-
-.step-time-badge {
-  font-weight: 800;
-  color: var(--color-text-muted);
-  font-variant-numeric: tabular-nums;
-  width: 36px;
-  flex-shrink: 0;
-}
-
-.step-description {
-  margin: 0;
-  color: var(--color-text-main);
-}
-
-.step-live-dot {
-  font-weight: 700;
-  color: #047857;
-  font-size: 0.68rem;
-  margin-left: 4px;
+@media (hover: hover) {
+  .sheet-dismiss-btn:hover {
+    color: var(--color-text-main);
+    background-color: var(--color-border);
+  }
 }
 
 /* Slide up animation */
@@ -1604,5 +1222,65 @@ watch(
 .sheet-slide-leave-to {
   transform: translateY(24px);
   opacity: 0;
+}
+
+@media (max-width: 600px) {
+  .search-input {
+    font-size: 16px;
+  }
+}
+
+@media (max-width: 520px) {
+  .location-prompt-banner {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+    padding: 10px 12px;
+  }
+
+  .location-waiting-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .location-banner-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    width: 100%;
+  }
+
+  .location-prompt-btn,
+  .location-demo-btn {
+    min-height: 38px;
+    padding: 8px 12px;
+    font-size: 0.78rem;
+    text-align: center;
+  }
+}
+
+@media (min-width: 900px) {
+  .transit-page-container {
+    left: var(--sidebar-width);
+    width: calc(100vw - var(--sidebar-width));
+  }
+
+  .search-floating-wrapper {
+    top: 16px;
+    left: 16px;
+    right: auto;
+    width: 392px;
+    max-width: calc(100% - 88px);
+    margin: 0;
+  }
+
+  .route-sheet-card {
+    left: 16px;
+    right: auto;
+    bottom: 16px;
+    width: 392px;
+    margin: 0;
+  }
 }
 </style>

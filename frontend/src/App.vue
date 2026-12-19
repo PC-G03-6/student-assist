@@ -22,4 +22,10 @@ import BottomNav from './components/ui/BottomNav.vue'
 .main-content {
   flex: 1;
 }
+
+@media (min-width: 900px) {
+  .main-content {
+    margin-left: var(--sidebar-width);
+  }
+}
 </style>

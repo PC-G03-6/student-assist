@@ -2,20 +2,23 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import {
-  Bookmark,
+  AlertCircle,
   Check,
+  ChevronRight,
   LogIn,
   LogOut,
-  RotateCcw,
-  Sparkles,
+  Monitor,
+  Moon,
+  Pencil,
+  Smartphone,
+  Sun,
   User,
   UserPlus,
-  Users,
 } from 'lucide-vue-next'
-import AppBadge from '../components/ui/AppBadge.vue'
 import AppButton from '../components/ui/AppButton.vue'
-import AppCard from '../components/ui/AppCard.vue'
 import AppChip from '../components/ui/AppChip.vue'
+import AppDropdown from '../components/ui/AppDropdown.vue'
+import AppSegmented from '../components/ui/AppSegmented.vue'
 import {
   FACULTY_OPTIONS,
   INTEREST_CATALOG,
@@ -25,6 +28,7 @@ import { useAuthStore } from '../stores/authStore'
 import { useCommunityStore } from '../stores/communityStore'
 import { useScheduleStore } from '../stores/scheduleStore'
 import { useSpotsStore } from '../stores/spotsStore'
+import { useThemeStore, type ThemePreference } from '../stores/themeStore'
 import type { FacultyId, LookingForOption, StudentProfile } from '../types/community'
 
 const router = useRouter()
@@ -32,6 +36,51 @@ const authStore = useAuthStore()
 const communityStore = useCommunityStore()
 const scheduleStore = useScheduleStore()
 const spotsStore = useSpotsStore()
+const themeStore = useThemeStore()
+
+const themeOptions: { value: ThemePreference; label: string }[] = [
+  { value: 'system', label: 'Sistem' },
+  { value: 'light', label: 'Luminos' },
+  { value: 'dark', label: 'Întunecat' },
+]
+
+const facultyDropdownOptions = FACULTY_OPTIONS.map((fac) => ({
+  value: fac.id,
+  label: `${fac.shortName} — ${fac.name}`,
+}))
+
+const yearDropdownOptions = [
+  { value: 'Anul 1', label: 'Anul 1' },
+  { value: 'Anul 2', label: 'Anul 2' },
+  { value: 'Anul 3', label: 'Anul 3' },
+  { value: 'Master', label: 'Master' },
+]
+
+const lookingForDropdownOptions = LOOKING_FOR_OPTIONS.map((opt) => ({
+  value: opt,
+  label: opt,
+}))
+
+const themeModel = computed<string>({
+  get: () => themeStore.preference,
+  set: (value) => {
+    themeStore.setPreference(value as ThemePreference)
+  },
+})
+
+const themeStatusLabel = computed(() => {
+  if (themeStore.preference === 'system') {
+    return themeStore.resolvedTheme === 'dark' ? 'Dispozitiv (Întunecat)' : 'Dispozitiv (Luminos)'
+  }
+  return themeStore.preference === 'dark' ? 'Întunecat' : 'Luminos'
+})
+
+const themeStatusIcon = computed(() => {
+  if (themeStore.preference === 'system') return Monitor
+  return themeStore.preference === 'dark' ? Moon : Sun
+})
+
+const isEditing = ref(false)
 
 const profileForm = reactive({
   name: '',
@@ -72,9 +121,23 @@ const selectedFaculty = computed(
   () => FACULTY_OPTIONS.find((f) => f.id === profileForm.facultyId) ?? FACULTY_OPTIONS[0]!,
 )
 
-const availableFmiGroups = computed(() =>
-  profileForm.facultyId === 'fmi' ? scheduleStore.groups : [],
-)
+const availableFmiGroups = computed(() => {
+  if (profileForm.facultyId !== 'fmi') return []
+  const yearLabel = profileForm.year
+  const byYear = scheduleStore.groups.filter((g) => {
+    const spec = scheduleStore.specializations.find((s) => s.id === g.specializationId)
+    if (!spec) return false
+    const isMaster = spec.degree.toLowerCase().includes('master')
+    if (yearLabel === 'Master') return isMaster
+    return !isMaster && `Anul ${spec.year}` === yearLabel && g.year === spec.year
+  })
+  const pool = byYear.length > 0 ? byYear : scheduleStore.groups
+  const query = profileForm.group.trim().toLowerCase()
+  const matched = query
+    ? pool.filter((g) => g.id.toLowerCase().includes(query) || g.name.toLowerCase().includes(query))
+    : pool
+  return (matched.length > 0 ? matched : pool).slice(0, 14)
+})
 
 const initials = computed(() => {
   const parts = profileForm.name
@@ -97,6 +160,41 @@ const compatibleStudentsCount = computed(
 const savedSpotsCount = computed(
   () => spotsStore.spots.filter((s) => s.saved).length,
 )
+
+const hasChanges = computed(() => {
+  const p = communityStore.myProfile
+  if (!p) return true
+  const currentInterests = [...profileForm.interests].sort().join('|')
+  const savedInterests = [...p.interests].sort().join('|')
+  return (
+    profileForm.name.trim() !== p.name.trim() ||
+    profileForm.facultyId !== p.facultyId ||
+    profileForm.specialization.trim() !== p.specialization.trim() ||
+    profileForm.year !== p.year ||
+    profileForm.group.trim() !== p.group.trim() ||
+    profileForm.lookingFor !== p.lookingFor ||
+    profileForm.bio.trim() !== p.bio.trim() ||
+    currentInterests !== savedInterests
+  )
+})
+
+const canShowHeaderAction = computed(
+  () =>
+    authStore.isAuthenticated &&
+    !(communityStore.isLoading && !communityStore.isLoaded) &&
+    !(communityStore.error && !communityStore.isLoaded),
+)
+
+function startEditing() {
+  profileError.value = ''
+  profileSavedNotice.value = false
+  isEditing.value = true
+}
+
+function cancelEditing() {
+  resetForm()
+  isEditing.value = false
+}
 
 function toggleFormInterest(interest: string) {
   if (profileForm.interests.includes(interest)) {
@@ -145,10 +243,11 @@ async function saveProfile() {
     // Sincronizam grupa pentru configurarea orarului
     await scheduleStore.preselectGroupForOnboarding(cleanGroup)
 
+    isEditing.value = false
     profileSavedNotice.value = true
     setTimeout(() => {
       profileSavedNotice.value = false
-    }, 2500)
+    }, 3000)
   } catch (err) {
     profileError.value = err instanceof Error ? err.message : 'Nu s-a putut salva profilul.'
   } finally {
@@ -166,7 +265,7 @@ async function handleLogoutAll() {
     await authStore.logoutAll()
   } catch (err) {
     profileError.value =
-      err instanceof Error ? err.message : 'Nu s-au putut inchide toate sesiunile.'
+      err instanceof Error ? err.message : 'Nu s-au putut închide toate sesiunile.'
   }
 }
 
@@ -176,6 +275,8 @@ watch(
     if (isAuth) {
       communityStore.ensureLoaded()
       spotsStore.ensureLoaded().catch(() => {})
+    } else {
+      isEditing.value = false
     }
   },
 )
@@ -191,126 +292,215 @@ onMounted(() => {
 
 <template>
   <div class="page">
-    <header class="page-header header-row">
-      <div>
-        <h1 class="main-title">Profilul meu</h1>
-        <p class="subtitle">
-          {{
-            authStore.isAuthenticated
-              ? authStore.user?.email || 'Datele tale de student, facultatea si interesele'
-              : 'Autentifica-te pentru profil, comunitate si recomandari'
-          }}
-        </p>
-      </div>
-      <div v-if="authStore.isAuthenticated" class="header-logout-actions">
+    <header class="page-header">
+      <h1 class="main-title">{{ isEditing ? 'Editează profilul' : 'Profil' }}</h1>
+
+      <template v-if="canShowHeaderAction">
         <AppButton
-          variant="outline"
-          class="compact-btn"
-          @click="handleLogout"
+          v-if="!isEditing"
+          variant="secondary"
+          size="sm"
+          @click="startEditing"
         >
-          <LogOut :size="14" :stroke-width="2.2" />
-          <span>Iesi din cont</span>
+          <Pencil :size="14" :stroke-width="2.2" />
+          <span>Editează</span>
         </AppButton>
-        <button
-          type="button"
-          class="logout-all-link"
-          @click="handleLogoutAll"
+        <AppButton
+          v-else
+          variant="outline"
+          size="sm"
+          @click="cancelEditing"
         >
-          Deconecteaza toate dispozitivele
-        </button>
-      </div>
+          Anulează
+        </AppButton>
+      </template>
     </header>
 
+    <!-- Feedback -->
+    <div v-if="profileSavedNotice" class="feedback-banner success" role="status">
+      <Check :size="15" :stroke-width="2.5" />
+      <span>Modificările au fost salvate.</span>
+    </div>
+    <div v-else-if="profileError" class="feedback-banner error" role="alert">
+      <AlertCircle :size="15" :stroke-width="2.2" />
+      <span>{{ profileError }}</span>
+    </div>
+
     <!-- Stare neautentificat -->
-    <AppCard v-if="!authStore.isAuthenticated" accent="primary" class="guest-card">
-      <div class="guest-icon-wrap">
-        <User :size="28" :stroke-width="1.8" />
-      </div>
-      <h2 class="guest-title">Nu esti autentificat</h2>
-      <p class="guest-text">
-        Conecteaza-te sau creeaza un cont nou pentru a-ti edita profilul, a cunoaste alti studenti UBB
-        si a recomanda locatii noi in Cluj.
-      </p>
-      <div class="guest-actions">
-        <AppButton
-          variant="primary"
-          @click="router.push({ path: '/auth', query: { mode: 'login', redirect: '/profile' } })"
-        >
-          <LogIn :size="15" :stroke-width="2.2" />
-          <span>Autentifica-te</span>
-        </AppButton>
-        <AppButton
-          variant="outline"
-          @click="router.push({ path: '/auth', query: { mode: 'register', redirect: '/profile' } })"
-        >
-          <UserPlus :size="15" :stroke-width="2.2" />
-          <span>Creeaza cont nou</span>
-        </AppButton>
-      </div>
-    </AppCard>
+    <div v-if="!authStore.isAuthenticated" class="sections-stack">
+      <section class="surface-card guest-card">
+        <div class="guest-icon-wrap">
+          <User :size="24" :stroke-width="1.8" />
+        </div>
+        <h2 class="guest-title">Intră în contul tău</h2>
+        <p class="guest-text">
+          Conectează-te pentru a-ți gestiona profilul, a cunoaște colegi UBB și a salva locații din Cluj.
+        </p>
+        <div class="guest-actions">
+          <AppButton
+            variant="primary"
+            @click="router.push({ path: '/auth', query: { mode: 'login', redirect: '/profile' } })"
+          >
+            <LogIn :size="15" :stroke-width="2.2" />
+            <span>Autentifică-te</span>
+          </AppButton>
+          <AppButton
+            variant="secondary"
+            @click="router.push({ path: '/auth', query: { mode: 'register', redirect: '/profile' } })"
+          >
+            <UserPlus :size="15" :stroke-width="2.2" />
+            <span>Creează cont</span>
+          </AppButton>
+        </div>
+      </section>
 
-    <AppCard v-else-if="communityStore.isLoading && !communityStore.isLoaded" class="empty-state">
-      <User :size="28" :stroke-width="1.75" class="muted-icon" />
-      <p class="empty-title">Se incarca profilul...</p>
-      <p class="empty-text">Preluam datele tale din backend.</p>
-    </AppCard>
+      <section class="section-block">
+        <h3 class="section-label">Aspect</h3>
+        <div class="grouped-card appearance-card">
+          <div class="appearance-header">
+            <span class="detail-key">Temă</span>
+            <span class="appearance-status">
+              <component :is="themeStatusIcon" :size="14" :stroke-width="2" />
+              <span>{{ themeStatusLabel }}</span>
+            </span>
+          </div>
+          <AppSegmented v-model="themeModel" :options="themeOptions" full-width />
+        </div>
+      </section>
+    </div>
 
-    <AppCard v-else-if="communityStore.error && !communityStore.isLoaded" class="empty-state">
-      <User :size="28" :stroke-width="1.75" class="muted-icon" />
-      <p class="empty-title">Nu am putut incarca profilul</p>
-      <p class="empty-text">{{ communityStore.error }}</p>
-      <AppButton variant="primary" class="compact-btn" @click="communityStore.fetchAll(true)">
-        Reincearca
+    <!-- Stare de încărcare -->
+    <section v-else-if="communityStore.isLoading && !communityStore.isLoaded" class="surface-card state-card">
+      <User :size="24" :stroke-width="1.75" class="muted-icon" />
+      <p class="state-title">Se încarcă profilul...</p>
+      <p class="state-text">Preluăm datele contului tău.</p>
+    </section>
+
+    <!-- Stare de eroare -->
+    <section v-else-if="communityStore.error && !communityStore.isLoaded" class="surface-card state-card">
+      <AlertCircle :size="24" :stroke-width="1.75" class="muted-icon" />
+      <p class="state-title">Nu am putut încărca profilul</p>
+      <p class="state-text">{{ communityStore.error }}</p>
+      <AppButton variant="primary" size="sm" @click="communityStore.fetchAll(true)">
+        Reîncearcă
       </AppButton>
-    </AppCard>
+    </section>
 
-    <template v-else>
-      <!-- Card sumar identitate student -->
-      <AppCard accent="social" class="summary-card">
+    <!-- MOD VIZUALIZARE -->
+    <div v-else-if="!isEditing" class="sections-stack">
+      <!-- 1. Hero identitate + statistici -->
+      <section class="surface-card hero-card">
         <div class="identity-row">
-          <div class="avatar-circle">{{ initials }}</div>
+          <div class="avatar-circle" aria-hidden="true">{{ initials }}</div>
           <div class="identity-info">
             <h2 class="identity-name">{{ profileForm.name || 'Student UBB' }}</h2>
-            <p class="identity-sub">
-              {{ selectedFaculty.shortName }} • {{ profileForm.specialization || 'Specializare' }} •
-              {{ profileForm.year }} (Gr. {{ profileForm.group || '-' }})
+            <p v-if="authStore.user?.email" class="identity-email">{{ authStore.user.email }}</p>
+            <p class="identity-meta">
+              {{ selectedFaculty.shortName }} · {{ profileForm.specialization || 'Specializare nespecificată' }}
             </p>
-            <div class="identity-badge-row">
-              <AppBadge variant="social">{{ profileForm.lookingFor }}</AppBadge>
-            </div>
           </div>
         </div>
 
-        <div class="stats-grid">
-          <div class="stat-box">
-            <Sparkles :size="15" :stroke-width="2.2" class="stat-icon social" />
-            <div>
-              <strong class="stat-val">{{ compatibleStudentsCount }}</strong>
-              <span class="stat-lbl">Colegi compatibili</span>
-            </div>
+        <div class="metrics-strip">
+          <button type="button" class="metric-cell" @click="router.push('/connect')">
+            <strong class="metric-value">{{ compatibleStudentsCount }}</strong>
+            <span class="metric-label">Compatibili</span>
+          </button>
+          <button type="button" class="metric-cell" @click="router.push('/connect')">
+            <strong class="metric-value">{{ communityStore.connectedStudents.length }}</strong>
+            <span class="metric-label">Conexiuni</span>
+          </button>
+          <button type="button" class="metric-cell" @click="router.push('/spots')">
+            <strong class="metric-value">{{ savedSpotsCount }}</strong>
+            <span class="metric-label">Salvate</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- 2. Academic -->
+      <section class="section-block">
+        <h3 class="section-label">Academic</h3>
+        <div class="grouped-card">
+          <div class="detail-row">
+            <span class="detail-key">Facultate</span>
+            <span class="detail-value">{{ selectedFaculty.shortName }}</span>
           </div>
-          <div class="stat-box">
-            <Users :size="15" :stroke-width="2.2" class="stat-icon course" />
-            <div>
-              <strong class="stat-val">{{ communityStore.connectedStudents.length }}</strong>
-              <span class="stat-lbl">Conexiuni</span>
-            </div>
+          <div class="detail-row">
+            <span class="detail-key">Specializare</span>
+            <span class="detail-value">{{ profileForm.specialization || 'Nespecificată' }}</span>
           </div>
-          <div class="stat-box">
-            <Bookmark :size="15" :stroke-width="2.2" class="stat-icon spot" />
-            <div>
-              <strong class="stat-val">{{ savedSpotsCount }}</strong>
-              <span class="stat-lbl">Locatii salvate</span>
+          <div class="detail-row">
+            <span class="detail-key">An și grupă</span>
+            <span class="detail-value">
+              {{ profileForm.year }} · Grupa {{ profileForm.group || '—' }}
+            </span>
+          </div>
+        </div>
+      </section>
+
+      <!-- 3. Despre și interese -->
+      <section class="section-block">
+        <h3 class="section-label">Despre și interese</h3>
+        <div class="grouped-card">
+          <div class="bio-block">
+            <p v-if="profileForm.bio.trim()" class="bio-text">{{ profileForm.bio }}</p>
+            <p v-else class="bio-empty">Nicio descriere adăugată.</p>
+          </div>
+          <div class="detail-row">
+            <span class="detail-key">Caut în principal</span>
+            <span class="detail-value">{{ profileForm.lookingFor }}</span>
+          </div>
+          <div class="interests-block">
+            <div class="interests-wrap">
+              <span v-for="interest in profileForm.interests" :key="interest" class="interest-tag">
+                {{ interest }}
+              </span>
             </div>
           </div>
         </div>
-      </AppCard>
+      </section>
 
-      <!-- Formular editare profil -->
-      <AppCard class="profile-form-card">
-        <form class="profile-form" @submit.prevent="saveProfile">
+      <!-- 4. Aspect -->
+      <section class="section-block">
+        <h3 class="section-label">Aspect</h3>
+        <div class="grouped-card appearance-card">
+          <div class="appearance-header">
+            <span class="detail-key">Temă</span>
+            <span class="appearance-status">
+              <component :is="themeStatusIcon" :size="14" :stroke-width="2" />
+              <span>{{ themeStatusLabel }}</span>
+            </span>
+          </div>
+          <AppSegmented v-model="themeModel" :options="themeOptions" full-width />
+        </div>
+      </section>
+
+      <!-- 5. Cont și sesiune -->
+      <section class="section-block">
+        <h3 class="section-label">Cont și sesiune</h3>
+        <div class="grouped-card">
+          <button type="button" class="action-row" @click="handleLogout">
+            <LogOut :size="17" :stroke-width="2" class="action-icon" />
+            <span class="action-title">Ieși din cont</span>
+            <ChevronRight :size="16" :stroke-width="2" class="action-chevron" />
+          </button>
+          <button type="button" class="action-row destructive" @click="handleLogoutAll">
+            <Smartphone :size="17" :stroke-width="2" class="action-icon" />
+            <span class="action-title">Deconectează toate dispozitivele</span>
+            <ChevronRight :size="16" :stroke-width="2" class="action-chevron" />
+          </button>
+        </div>
+      </section>
+    </div>
+
+    <!-- MOD EDITARE -->
+    <form v-else class="edit-stack" @submit.prevent="saveProfile">
+      <!-- 1. Identitate -->
+      <section class="section-block">
+        <h3 class="section-label">Identitate</h3>
+        <div class="grouped-card form-card">
           <div class="form-field">
-            <label class="field-label" for="prof-name">Nume afisat</label>
+            <label class="field-label" for="prof-name">Nume afișat</label>
             <input
               id="prof-name"
               v-model="profileForm.name"
@@ -320,70 +510,6 @@ onMounted(() => {
             />
           </div>
 
-          <div class="form-row-2">
-            <div class="form-field">
-              <label class="field-label" for="prof-fac">Facultate</label>
-              <select id="prof-fac" v-model="profileForm.facultyId" class="text-input">
-                <option v-for="fac in FACULTY_OPTIONS" :key="fac.id" :value="fac.id">
-                  {{ fac.shortName }}
-                </option>
-              </select>
-            </div>
-            <div class="form-field">
-              <label class="field-label" for="prof-year">An & Grupa</label>
-              <div class="inline-pair">
-                <select v-model="profileForm.year" class="text-input" aria-label="An">
-                  <option value="Anul 1">Anul 1</option>
-                  <option value="Anul 2">Anul 2</option>
-                  <option value="Anul 3">Anul 3</option>
-                  <option value="Master">Master</option>
-                </select>
-                <input
-                  id="prof-year"
-                  v-model="profileForm.group"
-                  type="text"
-                  class="text-input"
-                  placeholder="Grupa"
-                />
-              </div>
-            </div>
-          </div>
-
-          <div v-if="availableFmiGroups.length" class="quick-groups">
-            <span class="quick-groups-label">Grupe rapide {{ selectedFaculty.shortName }}:</span>
-            <button
-              v-for="grp in availableFmiGroups"
-              :key="grp.id"
-              type="button"
-              class="quick-group-pill"
-              :class="{ active: profileForm.group === grp.id }"
-              @click="selectFacultyGroup(grp.id, grp.specializationId)"
-            >
-              {{ grp.id }}
-            </button>
-          </div>
-
-          <div class="form-row-2">
-            <div class="form-field">
-              <label class="field-label" for="prof-spec">Specializare</label>
-              <input
-                id="prof-spec"
-                v-model="profileForm.specialization"
-                type="text"
-                class="text-input"
-                placeholder="ex: Informatica Romana"
-              />
-            </div>
-            <div class="form-field">
-              <label class="field-label" for="prof-look">Caut in principal</label>
-              <select id="prof-look" v-model="profileForm.lookingFor" class="text-input">
-                <option v-for="opt in LOOKING_FOR_OPTIONS" :key="opt" :value="opt">
-                  {{ opt }}
-                </option>
-              </select>
-            </div>
-          </div>
-
           <div class="form-field">
             <label class="field-label" for="prof-bio">Despre mine</label>
             <textarea
@@ -391,47 +517,117 @@ onMounted(() => {
               v-model="profileForm.bio"
               rows="3"
               class="text-input textarea-input"
-              placeholder="Spune colegilor ce studiezi, unde stai sau ce activitati preferi..."
+              placeholder="Spune colegilor ce studiezi sau ce activități preferi..."
+            />
+          </div>
+        </div>
+      </section>
+
+      <!-- 2. Date academice -->
+      <section class="section-block">
+        <h3 class="section-label">Date academice</h3>
+        <div class="grouped-card form-card">
+          <div class="form-field">
+            <label class="field-label" for="prof-fac">Facultate</label>
+            <AppDropdown
+              id="prof-fac"
+              v-model="profileForm.facultyId"
+              :options="facultyDropdownOptions"
+            />
+          </div>
+
+          <div class="field-row-2">
+            <div class="form-field">
+              <label class="field-label" for="prof-year">An</label>
+              <AppDropdown
+                id="prof-year"
+                v-model="profileForm.year"
+                :options="yearDropdownOptions"
+              />
+            </div>
+            <div class="form-field">
+              <label class="field-label" for="prof-group">Grupă</label>
+              <input
+                id="prof-group"
+                v-model="profileForm.group"
+                type="text"
+                class="text-input"
+                placeholder="ex: 231"
+              />
+            </div>
+          </div>
+
+          <div v-if="availableFmiGroups.length" class="quick-groups-wrap">
+            <span class="quick-groups-label">Grupe rapide</span>
+            <div class="quick-groups-scroll">
+              <button
+                v-for="grp in availableFmiGroups"
+                :key="grp.id"
+                type="button"
+                class="quick-group-pill"
+                :class="{ active: profileForm.group === grp.id }"
+                @click="selectFacultyGroup(grp.id, grp.specializationId)"
+              >
+                {{ grp.id }}
+              </button>
+            </div>
+          </div>
+
+          <div class="form-field">
+            <label class="field-label" for="prof-spec">Specializare</label>
+            <input
+              id="prof-spec"
+              v-model="profileForm.specialization"
+              type="text"
+              class="text-input"
+              placeholder="ex: Informatică Română"
+            />
+          </div>
+        </div>
+      </section>
+
+      <!-- 3. Comunitate și interese -->
+      <section class="section-block">
+        <h3 class="section-label">Comunitate și interese</h3>
+        <div class="grouped-card form-card">
+          <div class="form-field">
+            <label class="field-label" for="prof-look">Caut în principal</label>
+            <AppDropdown
+              id="prof-look"
+              v-model="profileForm.lookingFor"
+              :options="lookingForDropdownOptions"
             />
           </div>
 
           <div class="form-field">
-            <span class="field-label">Interesele mele (selecteaza cel putin 1)</span>
-            <div class="modal-tags">
+            <div class="field-label-row">
+              <span class="field-label">Interese</span>
+              <span class="field-counter">{{ profileForm.interests.length }} selectate</span>
+            </div>
+            <div class="chips-wrap">
               <AppChip
                 v-for="interest in INTEREST_CATALOG"
                 :key="interest"
                 :active="profileForm.interests.includes(interest)"
-                class="mini-chip"
+                size="sm"
                 @click="toggleFormInterest(interest)"
               >
                 {{ interest }}
               </AppChip>
             </div>
           </div>
+        </div>
+      </section>
 
-          <div class="profile-save-row">
-            <div class="status-feedback">
-              <span v-if="profileError" class="inline-error">{{ profileError }}</span>
-              <span v-else-if="profileSavedNotice" class="saved-notice">
-                <Check :size="14" :stroke-width="2.5" />
-                <span>Profil salvat in baza de date!</span>
-              </span>
-            </div>
-
-            <div class="form-buttons">
-              <AppButton variant="secondary" class="compact-btn" @click="resetForm">
-                <RotateCcw :size="14" :stroke-width="2.2" />
-                <span>Reseteaza</span>
-              </AppButton>
-              <AppButton variant="primary" type="submit" :disabled="isSavingProfile">
-                {{ isSavingProfile ? 'Se salveaza...' : 'Salveaza profilul' }}
-              </AppButton>
-            </div>
-          </div>
-        </form>
-      </AppCard>
-    </template>
+      <div class="edit-actions">
+        <AppButton variant="secondary" @click="cancelEditing">
+          Anulează
+        </AppButton>
+        <AppButton variant="primary" type="submit" :disabled="isSavingProfile || !hasChanges">
+          {{ isSavingProfile ? 'Se salvează...' : 'Salvează modificările' }}
+        </AppButton>
+      </div>
+    </form>
   </div>
 </template>
 
@@ -439,76 +635,98 @@ onMounted(() => {
 .page {
   max-width: 580px;
   margin: 0 auto;
-  padding: 18px 16px;
-  padding-bottom: 104px;
+  padding: 20px 16px;
+  padding-bottom: calc(104px + var(--safe-bottom));
 }
 
 .page-header {
-  margin-bottom: 14px;
-}
-
-.header-row {
   display: flex;
-  flex-wrap: wrap;
+  align-items: center;
   justify-content: space-between;
-  align-items: flex-start;
   gap: 12px;
+  margin-bottom: 18px;
 }
 
-.header-logout-actions {
+.main-title {
+  font-size: 1.4rem;
+  font-weight: 800;
+  letter-spacing: -0.025em;
+  color: var(--color-text-main);
+  line-height: 1.2;
+}
+
+/* Status banners */
+.feedback-banner {
   display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 4px;
-}
-
-.logout-all-link {
-  border: none;
-  background: none;
-  padding: 2px 0;
-  font-family: inherit;
-  font-size: 0.72rem;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  font-size: 0.82rem;
   font-weight: 600;
-  color: var(--color-text-muted);
-  cursor: pointer;
-  text-decoration: underline;
+  margin-bottom: 14px;
+  border: 1px solid transparent;
 }
 
-.logout-all-link:hover {
+.feedback-banner.success {
+  background: var(--badge-curs-bg);
+  color: var(--badge-curs-text);
+  border-color: var(--badge-curs-border);
+}
+
+.feedback-banner.error {
+  background: var(--badge-lab-bg);
   color: var(--badge-lab-text);
+  border-color: var(--badge-lab-border);
 }
 
-.guest-card {
+/* Shared surface cards */
+.surface-card,
+.grouped-card {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-subtle);
+  overflow: hidden;
+}
+
+/* Guest / Loading / Error states */
+.guest-card,
+.state-card {
   display: flex;
   flex-direction: column;
   align-items: center;
   text-align: center;
   gap: 10px;
-  padding: 28px 20px;
+  padding: 32px 20px;
 }
 
 .guest-icon-wrap {
-  width: 56px;
-  height: 56px;
+  width: 52px;
+  height: 52px;
   border-radius: 50%;
   background: var(--color-surface-hover);
   border: 1px solid var(--color-border);
-  color: var(--color-primary);
+  color: var(--color-text-main);
   display: flex;
   align-items: center;
   justify-content: center;
+  margin-bottom: 2px;
 }
 
-.guest-title {
-  font-size: 1.05rem;
-  font-weight: 800;
+.guest-title,
+.state-title {
+  font-size: 1.04rem;
+  font-weight: 700;
   color: var(--color-text-main);
+  letter-spacing: -0.015em;
 }
 
-.guest-text {
-  font-size: 0.82rem;
+.guest-text,
+.state-text {
+  font-size: 0.84rem;
   color: var(--color-text-muted);
-  max-width: 340px;
+  max-width: 320px;
   line-height: 1.45;
 }
 
@@ -517,280 +735,562 @@ onMounted(() => {
   flex-wrap: wrap;
   justify-content: center;
   gap: 10px;
-  margin-top: 6px;
+  margin-top: 8px;
 }
 
-.main-title {
-  font-size: 1.35rem;
-  font-weight: 800;
-  letter-spacing: -0.02em;
-  color: var(--color-text-main);
-  line-height: 1.2;
+.muted-icon {
+  color: var(--color-text-tertiary);
 }
 
-.subtitle {
-  font-size: 0.8rem;
+/* Sections layout */
+.sections-stack,
+.edit-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.section-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.section-label {
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
   color: var(--color-text-muted);
-  margin-top: 2px;
-  font-weight: 500;
+  padding: 0 4px;
 }
 
-.summary-card {
-  margin-bottom: 14px;
-  padding: 16px;
+/* Hero card */
+.hero-card {
+  padding: 0;
 }
 
 .identity-row {
   display: flex;
   align-items: center;
   gap: 14px;
+  padding: 18px 18px 16px;
 }
 
 .avatar-circle {
-  width: 52px;
-  height: 52px;
+  width: 56px;
+  height: 56px;
   border-radius: 50%;
-  background: var(--badge-social-bg);
-  color: var(--badge-social-text);
-  border: 1px solid var(--badge-social-border);
+  background: var(--color-primary);
+  color: var(--color-text-inverse);
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 1.05rem;
-  font-weight: 800;
+  font-size: 1.08rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
   flex-shrink: 0;
 }
 
 .identity-info {
   min-width: 0;
+  flex: 1;
 }
 
 .identity-name {
-  font-size: 1.05rem;
-  font-weight: 800;
+  font-size: 1.12rem;
+  font-weight: 700;
   color: var(--color-text-main);
-  line-height: 1.2;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
 }
 
-.identity-sub {
-  font-size: 0.77rem;
+.identity-email {
+  font-size: 0.8rem;
   color: var(--color-text-muted);
-  margin-top: 2px;
+  margin-top: 1px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.identity-badge-row {
-  margin-top: 6px;
+.identity-meta {
+  font-size: 0.78rem;
+  color: var(--color-text-secondary);
+  margin-top: 3px;
+  font-weight: 500;
 }
 
-.stats-grid {
+.metrics-strip {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 8px;
-  margin-top: 14px;
-  padding-top: 12px;
   border-top: 1px solid var(--color-border-subtle);
 }
 
-.stat-box {
+.metric-cell {
   display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 8px;
-  background: var(--color-bg);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-  padding: 8px 10px;
+  justify-content: center;
+  gap: 2px;
+  padding: 13px 8px;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
 }
 
-.stat-icon {
-  flex-shrink: 0;
+.metric-cell + .metric-cell {
+  border-left: 1px solid var(--color-border-subtle);
 }
 
-.stat-icon.social {
-  color: var(--badge-social-text);
+.metric-cell:active {
+  background: var(--color-surface-hover);
 }
 
-.stat-icon.course {
-  color: var(--badge-curs-text);
+@media (hover: hover) {
+  .metric-cell:hover {
+    background: var(--color-bg);
+  }
 }
 
-.stat-icon.spot {
-  color: var(--badge-spot-text);
-}
-
-.stat-val {
-  display: block;
-  font-size: 0.92rem;
-  font-weight: 800;
+.metric-value {
+  font-size: 1.08rem;
+  font-weight: 700;
   color: var(--color-text-main);
-  line-height: 1.1;
+  line-height: 1.2;
   font-variant-numeric: tabular-nums;
 }
 
-.stat-lbl {
-  display: block;
-  font-size: 0.67rem;
+.metric-label {
+  font-size: 0.72rem;
+  font-weight: 500;
   color: var(--color-text-muted);
+}
+
+/* Overview grouped rows */
+.detail-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 46px;
+  padding: 12px 16px;
+  font-size: 0.86rem;
+}
+
+.detail-row + .detail-row,
+.bio-block + .detail-row,
+.detail-row + .interests-block {
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.detail-key {
+  color: var(--color-text-muted);
+  font-weight: 500;
+  flex-shrink: 0;
+}
+
+.detail-value {
+  color: var(--color-text-main);
   font-weight: 600;
+  text-align: right;
+  min-width: 0;
 }
 
-.profile-form-card {
-  padding: 16px;
+.bio-block {
+  padding: 14px 16px;
 }
 
-.profile-form {
+.bio-text {
+  font-size: 0.88rem;
+  color: var(--color-text-secondary);
+  line-height: 1.5;
+}
+
+.bio-empty {
+  font-size: 0.85rem;
+  color: var(--color-text-tertiary);
+}
+
+.interests-block {
+  padding: 12px 16px 14px;
+}
+
+.interests-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.interest-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 5px 11px;
+  border-radius: var(--radius-full);
+  background: var(--color-surface-hover);
+  border: 1px solid var(--color-border);
+  font-size: 0.78rem;
+  font-weight: 500;
+  color: var(--color-text-secondary);
+}
+
+/* Appearance card */
+.appearance-card {
   display: flex;
   flex-direction: column;
   gap: 12px;
+  padding: 14px 16px;
 }
 
-.form-row-2 {
+.appearance-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 0.86rem;
+}
+
+.appearance-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--color-text-main);
+  font-weight: 600;
+}
+
+/* Account action rows */
+.action-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  padding: 12px 16px;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+  font-size: 0.88rem;
+  font-weight: 500;
+  color: var(--color-text-main);
+  transition: background-color 0.15s ease;
+}
+
+.action-row + .action-row {
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.action-row:active {
+  background: var(--color-surface-hover);
+}
+
+@media (hover: hover) {
+  .action-row:hover {
+    background: var(--color-bg);
+  }
+}
+
+.action-icon {
+  color: var(--color-text-secondary);
+  flex-shrink: 0;
+}
+
+.action-title {
+  flex: 1;
+  min-width: 0;
+}
+
+.action-chevron {
+  color: var(--color-text-tertiary);
+  flex-shrink: 0;
+}
+
+.action-row.destructive {
+  color: var(--badge-lab-text);
+}
+
+.action-row.destructive .action-icon {
+  color: var(--badge-lab-text);
+}
+
+/* Edit mode form cards */
+.form-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px;
+}
+
+.field-row-2 {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 10px;
-}
-
-.inline-pair {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 6px;
 }
 
 .form-field {
   display: flex;
   flex-direction: column;
+  gap: 6px;
+}
+
+.field-label-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
 }
 
 .field-label {
-  display: block;
-  font-size: 0.76rem;
-  font-weight: 700;
+  font-size: 0.78rem;
+  font-weight: 600;
   color: var(--color-text-secondary);
-  margin-bottom: 5px;
+}
+
+.field-counter {
+  font-size: 0.74rem;
+  font-weight: 500;
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
 }
 
 .text-input {
   width: 100%;
-  min-height: 38px;
-  padding: 8px 10px;
+  min-height: 42px;
+  padding: 9px 12px;
   border: 1px solid var(--color-border-dark);
   border-radius: var(--radius-sm);
   font-family: inherit;
-  font-size: 0.84rem;
+  font-size: 0.88rem;
   color: var(--color-text-main);
   background: var(--color-surface);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.text-input:focus {
+  outline: none;
+  border-color: var(--color-border-dark);
+  box-shadow: 0 0 0 2px var(--color-selected-bg);
 }
 
 .textarea-input {
   resize: vertical;
+  line-height: 1.45;
 }
 
-.quick-groups {
+/* Single-row horizontal quick groups */
+.quick-groups-wrap {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
+  flex-direction: column;
   gap: 6px;
 }
 
 .quick-groups-label {
-  font-size: 0.73rem;
+  font-size: 0.74rem;
+  font-weight: 500;
   color: var(--color-text-muted);
-  font-weight: 600;
+}
+
+.quick-groups-scroll {
+  display: flex;
+  gap: 6px;
+  margin: 0 -16px;
+  padding: 2px 16px;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  scroll-padding-inline: 16px;
+  scrollbar-width: none;
+}
+
+.quick-groups-scroll::-webkit-scrollbar {
+  display: none;
 }
 
 .quick-group-pill {
+  flex-shrink: 0;
   border: 1px solid var(--color-border);
-  background: var(--color-surface-hover);
+  background: var(--color-bg);
   color: var(--color-text-secondary);
   border-radius: var(--radius-full);
-  padding: 3px 10px;
-  font-size: 0.72rem;
-  font-weight: 700;
+  min-height: 34px;
+  padding: 5px 12px;
+  font-size: 0.78rem;
+  font-weight: 600;
   cursor: pointer;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  transition: transform 0.12s ease, background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.quick-group-pill:active {
+  transform: scale(0.95);
 }
 
 .quick-group-pill.active {
-  background: var(--color-selected-bg);
-  border-color: var(--color-selected-border);
-  color: var(--color-text-main);
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+  color: var(--color-text-inverse);
 }
 
-.modal-tags {
+.chips-wrap {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 7px;
 }
 
-.mini-chip {
-  min-height: 32px;
-  padding: 5px 12px;
-  font-size: 0.76rem;
-}
-
-.profile-save-row {
+.edit-actions {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: 10px;
-  margin-top: 6px;
-  padding-top: 12px;
-  border-top: 1px solid var(--color-border-subtle);
+  padding-top: 2px;
 }
 
-.status-feedback {
-  min-height: 20px;
+/* Responsive */
+@media (max-width: 600px) {
+  .text-input {
+    min-height: 44px;
+    font-size: 16px;
+  }
 }
 
-.form-buttons {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+@media (max-width: 520px) {
+  .field-row-2 {
+    grid-template-columns: 1fr;
+  }
+
+  .edit-actions {
+    display: grid;
+    grid-template-columns: 1fr 1.4fr;
+    gap: 8px;
+  }
+
+  .edit-actions :deep(.app-btn) {
+    width: 100%;
+  }
 }
 
-.compact-btn {
-  min-height: 38px;
-  padding: 6px 14px;
-  font-size: 0.8rem;
+@media (max-width: 480px) {
+  .guest-actions {
+    width: 100%;
+    flex-direction: column;
+  }
+
+  .guest-actions :deep(.app-btn) {
+    width: 100%;
+  }
+
+  .detail-row {
+    gap: 12px;
+    font-size: 0.84rem;
+  }
 }
 
-.saved-notice {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 0.78rem;
-  font-weight: 700;
-  color: var(--badge-curs-text);
-}
+@media (min-width: 900px) {
+  .page {
+    max-width: 760px;
+    padding: 32px 32px 56px;
+  }
 
-.inline-error {
-  font-size: 0.78rem;
-  font-weight: 700;
-  color: var(--badge-lab-text);
-}
+  .page-header {
+    margin-bottom: 22px;
+  }
 
-.muted-icon {
-  color: var(--color-text-tertiary);
-  flex-shrink: 0;
-}
+  .main-title {
+    font-size: 1.6rem;
+  }
 
-.empty-state {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  text-align: center;
-  gap: 8px;
-  padding: 28px 20px;
-}
+  .sections-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 22px;
+  }
 
-.empty-title {
-  font-size: 0.95rem;
-  font-weight: 700;
-  color: var(--color-text-main);
-}
+  .edit-stack {
+    max-width: none;
+    gap: 22px;
+  }
 
-.empty-text {
-  font-size: 0.8rem;
-  color: var(--color-text-muted);
-  max-width: 260px;
+  .hero-card {
+    display: flex;
+    align-items: stretch;
+    justify-content: space-between;
+  }
+
+  .identity-row {
+    flex: 1;
+    min-width: 0;
+    padding: 20px 22px;
+    gap: 16px;
+  }
+
+  .avatar-circle {
+    width: 62px;
+    height: 62px;
+    font-size: 1.15rem;
+  }
+
+  .identity-name {
+    font-size: 1.18rem;
+  }
+
+  .metrics-strip {
+    flex-shrink: 0;
+    border-top: none;
+    border-left: 1px solid var(--color-border-subtle);
+  }
+
+  .metric-cell {
+    min-width: 96px;
+    padding: 16px 14px;
+  }
+
+  .detail-row {
+    padding: 13px 20px;
+    min-height: 48px;
+  }
+
+  .bio-block {
+    padding: 16px 20px;
+  }
+
+  .interests-block {
+    padding: 14px 20px 16px;
+  }
+
+  .action-row {
+    padding: 13px 20px;
+    min-height: 50px;
+  }
+
+  .appearance-card {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 14px 20px;
+  }
+
+  .appearance-header {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 3px;
+  }
+
+  .appearance-card :deep(.segmented.is-full-width) {
+    width: 276px;
+    flex-shrink: 0;
+  }
+
+  .form-card {
+    padding: 20px;
+    gap: 16px;
+  }
+
+  .quick-groups-scroll {
+    margin: 0;
+    padding: 0;
+    flex-wrap: wrap;
+    overflow-x: visible;
+  }
 }
 </style>

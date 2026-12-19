@@ -40,31 +40,31 @@ defineProps<{
 
 /* Dunga verticala de accent pe marginea stanga */
 .accent-lab {
-  border-left: 4px solid var(--badge-lab-text);
+  border-left: 3px solid var(--accent-lab);
 }
 
 .accent-seminar {
-  border-left: 4px solid var(--badge-seminar-text);
+  border-left: 3px solid var(--accent-seminar);
 }
 
 .accent-course {
-  border-left: 4px solid var(--badge-curs-text);
+  border-left: 3px solid var(--accent-course);
 }
 
 .accent-bus {
-  border-left: 4px solid var(--badge-bus-text);
+  border-left: 3px solid var(--accent-bus);
 }
 
 .accent-primary {
-  border-left: 4px solid var(--color-primary);
+  border-left: 3px solid var(--color-primary);
 }
 
 .accent-spot {
-  border-left: 4px solid var(--badge-spot-text);
+  border-left: 3px solid var(--accent-spot);
 }
 
 .accent-social {
-  border-left: 4px solid var(--badge-social-text);
+  border-left: 3px solid var(--accent-social);
 }
 
 @media (prefers-reduced-motion: reduce) {

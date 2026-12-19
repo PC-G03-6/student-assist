@@ -54,82 +54,54 @@
         <div class="cascade-card">
           <div class="cascade-row">
             <label class="cascade-label" for="wizard-spec">Specializare</label>
-            <div class="cascade-select-wrap">
-              <select
-                id="wizard-spec"
-                v-model="selectedProgramKey"
-                class="cascade-select"
-                :disabled="programOptions.length === 0"
-                @change="onProgramChange"
-              >
-                <option v-if="programOptions.length === 0" value="">Se încarcă specializările...</option>
-                <option
-                  v-for="prog in programOptions"
-                  :key="prog.key"
-                  :value="prog.key"
-                >
-                  {{ prog.label }}
-                </option>
-              </select>
-              <ChevronDown :size="16" class="select-chevron" />
-            </div>
+            <AppDropdown
+              id="wizard-spec"
+              v-model="selectedProgramKey"
+              :options="programDropdownOptions"
+              placeholder="Se încarcă specializările..."
+              variant="inline"
+              :disabled="programDropdownOptions.length === 0"
+              @change="onProgramChange"
+            />
           </div>
 
           <div class="cascade-row">
             <label class="cascade-label" for="wizard-year">An</label>
-            <div class="cascade-select-wrap">
-              <select
-                id="wizard-year"
-                v-model.number="selectedYear"
-                class="cascade-select"
-                :disabled="availableYears.length === 0"
-                @change="onYearChange"
-              >
-                <option v-if="availableYears.length === 0" :value="0">Selectează specializarea</option>
-                <option v-for="yr in availableYears" :key="yr" :value="yr">
-                  {{ selectedProgramDegreeLabel }} · Anul {{ yr }}
-                </option>
-              </select>
-              <ChevronDown :size="16" class="select-chevron" />
-            </div>
+            <AppDropdown
+              id="wizard-year"
+              v-model="selectedYear"
+              :options="yearDropdownOptions"
+              placeholder="Selectează specializarea"
+              variant="inline"
+              :disabled="yearDropdownOptions.length === 0"
+              @change="onYearChange"
+            />
           </div>
 
           <div class="cascade-row">
             <label class="cascade-label" for="wizard-group">Grupă</label>
-            <div class="cascade-select-wrap">
-              <select
-                id="wizard-group"
-                v-model="selectedGroupId"
-                class="cascade-select"
-                :disabled="availableGroups.length === 0"
-                @change="onGroupChange"
-              >
-                <option v-if="availableGroups.length === 0" value="">Fără grupe disponibile</option>
-                <option v-for="grp in availableGroups" :key="grp.id" :value="grp.id">
-                  {{ grp.name }}
-                </option>
-              </select>
-              <ChevronDown :size="16" class="select-chevron" />
-            </div>
+            <AppDropdown
+              id="wizard-group"
+              v-model="selectedGroupId"
+              :options="groupDropdownOptions"
+              placeholder="Fără grupe disponibile"
+              variant="inline"
+              :disabled="groupDropdownOptions.length === 0"
+              @change="onGroupChange"
+            />
           </div>
 
           <div class="cascade-row">
             <label class="cascade-label" for="wizard-subgroup">Semigrupă</label>
-            <div class="cascade-select-wrap">
-              <select
-                id="wizard-subgroup"
-                v-model="selectedSubgroup"
-                class="cascade-select"
-                :disabled="availableSubgroups.length === 0"
-                @change="onSubgroupChange"
-              >
-                <option v-if="availableSubgroups.length === 0" value="">Toată grupa</option>
-                <option v-for="sg in availableSubgroups" :key="sg" :value="sg">
-                  {{ sg }}
-                </option>
-              </select>
-              <ChevronDown :size="16" class="select-chevron" />
-            </div>
+            <AppDropdown
+              id="wizard-subgroup"
+              v-model="selectedSubgroup"
+              :options="subgroupDropdownOptions"
+              placeholder="Toată grupa"
+              variant="inline"
+              :disabled="subgroupDropdownOptions.length === 0"
+              @change="onSubgroupChange"
+            />
           </div>
         </div>
       </section>
@@ -217,7 +189,7 @@
       <div class="wizard-actions">
         <AppButton
           variant="primary"
-          size="md"
+          size="lg"
           class="choose-btn"
           :disabled="!canSubmit || saving"
           @click="handleConfirm"
@@ -231,8 +203,9 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { AlertTriangle, ArrowLeft, ChevronDown, Search, X } from 'lucide-vue-next'
+import { AlertTriangle, ArrowLeft, Search, X } from 'lucide-vue-next'
 import AppButton from '../ui/AppButton.vue'
+import AppDropdown from '../ui/AppDropdown.vue'
 import { useScheduleStore } from '../../stores/scheduleStore'
 import type {
   GroupDto,
@@ -354,6 +327,25 @@ const availableSubgroups = computed<string[]>(() => {
   if (grp.subgroups.length > 0) return grp.subgroups
   return [`${grp.id}/1`, `${grp.id}/2`]
 })
+
+const programDropdownOptions = computed(() =>
+  programOptions.value.map((prog) => ({ value: prog.key, label: prog.label })),
+)
+
+const yearDropdownOptions = computed(() =>
+  availableYears.value.map((yr) => ({
+    value: yr,
+    label: `${selectedProgramDegreeLabel.value} · Anul ${yr}`,
+  })),
+)
+
+const groupDropdownOptions = computed(() =>
+  availableGroups.value.map((grp) => ({ value: grp.id, label: grp.name })),
+)
+
+const subgroupDropdownOptions = computed(() =>
+  availableSubgroups.value.map((sg) => ({ value: sg, label: sg })),
+)
 
 const searchMatches = computed<GroupDto[]>(() => {
   const q = groupSearchQuery.value.trim().toLowerCase()
@@ -659,14 +651,19 @@ onMounted(async () => {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 2.25rem;
-  height: 2.25rem;
+  width: 40px;
+  height: 40px;
   border-radius: var(--radius-full);
   border: 1px solid var(--color-border-dark);
   background: var(--color-surface);
   color: var(--color-text-main);
   cursor: pointer;
-  transition: background-color 0.15s ease;
+  transition: transform 0.14s ease, background-color 0.15s ease;
+  flex-shrink: 0;
+}
+
+.wizard-back-btn:active {
+  transform: scale(0.94);
 }
 
 .wizard-back-btn:hover {
@@ -739,18 +736,18 @@ onMounted(async () => {
 }
 
 .search-input:focus {
-  border-color: var(--color-accent);
-  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.16);
+  border-color: var(--color-border-dark);
+  box-shadow: 0 0 0 2px var(--color-selected-bg);
 }
 
 .search-clear {
   position: absolute;
-  right: 0.75rem;
+  right: 0.6rem;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 1.5rem;
-  height: 1.5rem;
+  width: 32px;
+  height: 32px;
   border: none;
   border-radius: var(--radius-full);
   background: var(--color-surface-hover);
@@ -769,24 +766,41 @@ onMounted(async () => {
   display: inline-flex;
   align-items: center;
   gap: 0.4rem;
-  padding: 0.35rem 0.7rem;
+  min-height: 36px;
+  padding: 6px 12px;
   border-radius: var(--radius-full);
   border: 1px solid var(--color-border-dark);
   background: var(--color-surface);
   color: var(--color-text-main);
-  font-size: 0.78rem;
+  font-size: 0.8rem;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: transform 0.14s ease, background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.suggestion-pill:active {
+  transform: scale(0.96);
 }
 
 .suggestion-pill span {
   color: var(--color-text-tertiary);
 }
 
-.suggestion-pill.active,
-.suggestion-pill:hover {
-  border-color: var(--color-accent);
-  background: var(--badge-social-bg);
+@media (hover: hover) {
+  .suggestion-pill:hover:not(.active) {
+    border-color: var(--color-accent);
+    background: var(--badge-social-bg);
+  }
+}
+
+.suggestion-pill.active {
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+  color: var(--color-text-inverse);
+}
+
+.suggestion-pill.active span {
+  color: var(--color-text-inverse);
+  opacity: 0.72;
 }
 
 .cascade-card,
@@ -818,59 +832,42 @@ onMounted(async () => {
   color: var(--color-text-tertiary);
 }
 
-.cascade-select-wrap {
-  position: relative;
-  display: flex;
-  align-items: center;
-}
-
-.cascade-select {
-  width: 100%;
-  appearance: none;
-  border: none;
-  background: transparent;
-  padding: 0.25rem 1.75rem 0.25rem 0;
-  font-family: inherit;
-  font-size: 0.94rem;
-  font-weight: 500;
-  color: var(--color-text-main);
-  cursor: pointer;
-  outline: none;
-}
-
-.cascade-select:disabled {
-  color: var(--color-text-tertiary);
-  cursor: not-allowed;
-}
-
-.select-chevron {
-  position: absolute;
-  right: 0.15rem;
-  color: var(--color-text-tertiary);
-  pointer-events: none;
-}
-
 .subjects-header {
   display: flex;
   align-items: center;
-  justify-content: center;
-  position: relative;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.subjects-header .wizard-heading {
+  text-align: left;
+  font-size: 1.15rem;
 }
 
 .reset-mandatory-btn {
-  position: absolute;
-  right: 0;
-  border: none;
-  background: transparent;
+  position: static;
+  min-height: 32px;
+  padding: 5px 12px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
   color: var(--color-accent);
-  font-size: 0.78rem;
+  font-size: 0.76rem;
   font-weight: 600;
   cursor: pointer;
-  padding: 0.25rem 0.4rem;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: transform 0.12s ease, background-color 0.15s ease;
 }
 
-.reset-mandatory-btn:hover {
-  text-decoration: underline;
+.reset-mandatory-btn:active {
+  transform: scale(0.95);
+}
+
+@media (hover: hover) {
+  .reset-mandatory-btn:hover {
+    background: var(--color-surface-hover);
+  }
 }
 
 .subjects-caption {
@@ -1035,5 +1032,15 @@ onMounted(async () => {
 .shrink-0 {
   flex-shrink: 0;
   margin-top: 2px;
+}
+
+@media (max-width: 600px) {
+  .search-input {
+    font-size: 16px;
+  }
+
+  .choose-btn {
+    width: 100%;
+  }
 }
 </style>
