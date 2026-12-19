@@ -122,6 +122,20 @@ export interface BuildingRouteResult {
   options: BuildingRouteOption[]
 }
 
+export interface TransitRouteResult {
+  origin: { latitude: number; longitude: number }
+  destination: { latitude: number; longitude: number }
+  directDistanceMeters: number
+  walkOnlyMinutes: number
+  options: BuildingRouteOption[]
+}
+
+export interface OsrmRouteDetails {
+  path: [number, number][]
+  distanceMeters: number
+  durationSeconds: number
+}
+
 export interface RenderedRouteData {
   mode: 'transit' | 'walk'
   lineName?: string

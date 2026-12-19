@@ -218,7 +218,7 @@ async function buildRenderedRoute(
       walkOnlyPath: directWalkPath,
     }
 
-    const walkPath = await transitService.getOsrmRoute(
+    const walkDetails = await transitService.getOsrmRouteDetails(
       originLat,
       originLon,
       destination.latitude,
@@ -226,13 +226,18 @@ async function buildRenderedRoute(
       'foot',
     )
     if (reqId !== routeRequestId) return
-    if (walkPath.length >= 2) {
+    if (walkDetails && walkDetails.path.length >= 2) {
+      const realDist = Math.round(walkDetails.distanceMeters)
+      walkOnlySummary.value = {
+        distanceMeters: realDist,
+        minutes: Math.max(1, Math.ceil(realDist / 75)),
+      }
       activeRouteData.value = {
         mode: 'walk',
         walkToStopPath: [],
         transitPath: [],
         walkToDestinationPath: [],
-        walkOnlyPath: walkPath,
+        walkOnlyPath: walkDetails.path,
       }
     }
     return
@@ -347,23 +352,28 @@ async function calculateRoute(destination: DestinationItem) {
     let options: BuildingRouteOption[] = []
     let summary = { distanceMeters: directDist, minutes: walkMins }
 
-    if (destination.buildingId) {
-      try {
-        const routeData = await transitService.getRouteToBuilding(
-          destination.buildingId,
-          originLat,
-          originLon,
-        )
-        if (reqId !== routeRequestId) return
-        options = routeData.options || []
-        summary = {
-          distanceMeters: routeData.directDistanceMeters || directDist,
-          minutes: routeData.walkOnlyMinutes || walkMins,
-        }
-      } catch {
-        if (reqId !== routeRequestId) return
-        routeError.value = 'Ruta cu autobuzul este temporar indisponibila; afisam traseul pe jos.'
+    try {
+      const routeData = destination.buildingId
+        ? await transitService.getRouteToBuilding(
+            destination.buildingId,
+            originLat,
+            originLon,
+          )
+        : await transitService.getRouteToCoordinates(
+            originLat,
+            originLon,
+            destination.latitude,
+            destination.longitude,
+          )
+      if (reqId !== routeRequestId) return
+      options = routeData.options || []
+      summary = {
+        distanceMeters: routeData.directDistanceMeters || directDist,
+        minutes: routeData.walkOnlyMinutes || walkMins,
       }
+    } catch {
+      if (reqId !== routeRequestId) return
+      routeError.value = 'Ruta cu autobuzul este temporar indisponibila; afisam traseul pe jos.'
     }
 
     routeOptions.value = options
