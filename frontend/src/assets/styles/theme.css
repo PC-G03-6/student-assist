@@ -1,6 +1,8 @@
 /* frontend/src/assets/styles/theme.css */
 
 :root {
+  color-scheme: light;
+
   /*  Culori de Brand (minimalist, neutru) */
   --color-primary: #0f172a;
   --color-primary-light: #334155;
@@ -21,51 +23,83 @@
   --color-text-secondary: #475569;
   --color-text-tertiary: #94a3b8;
   --color-text-inverse: #ffffff;
-  --font-family: 'Inter Variable', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  --font-family: 'Manrope Variable', 'Manrope', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
 
   /*  Selectie (chips, segmented control, butoane active)  */
   --color-selected-bg: rgba(15, 23, 42, 0.09);
   --color-selected-border: rgba(15, 23, 42, 0.2);
+  --color-track-bg: rgba(15, 23, 42, 0.06);
 
-  /*  Culori Semantice: Orar  */
-  /* Toate perechile text/fundal au contrast >= 4.5:1 (WCAG AA) */
-  /* Laborator: rosu (contrast 5.7:1) */
-  --badge-lab-bg: #fff1f2;
-  --badge-lab-text: #be123c;
-  --badge-lab-border: rgba(254, 205, 211, 0.7);
+  /*  Culori Semantice: Orar (paleta editoriala stearsa, coerenta in toata aplicatia) */
+  /* Laborator: visiniu prafuit */
+  --badge-lab-bg: #f6efef;
+  --badge-lab-text: #7d3c44;
+  --badge-lab-border: #e5d2d4;
+  --accent-lab: #a6626a;
 
-  /* Seminar: chihlimbar (contrast 4.9:1) */
-  --badge-seminar-bg: #fffbeb;
-  --badge-seminar-text: #b45309;
-  --badge-seminar-border: rgba(253, 230, 138, 0.7);
+  /* Seminar: ocru cald */
+  --badge-seminar-bg: #f6f3ea;
+  --badge-seminar-text: #756133;
+  --badge-seminar-border: #e6dec8;
+  --accent-seminar: #a68f56;
 
-  /* Curs: verde (contrast 5.2:1) */
-  --badge-curs-bg: #ecfdf5;
-  --badge-curs-text: #047857;
-  --badge-curs-border: rgba(167, 243, 208, 0.7);
+  /* Curs: masliniu / salvie */
+  --badge-curs-bg: #f1f4ec;
+  --badge-curs-text: #4d6039;
+  --badge-curs-border: #dae2cf;
+  --accent-course: #788f5e;
 
   /* Culori Semantice: Transport CTP */
-  --badge-bus-bg: #f5f3ff;
-  --badge-bus-text: #6d28d9;
-  --badge-bus-border: rgba(221, 214, 254, 0.7);
+  --badge-bus-bg: #f1f5f9;
+  --badge-bus-text: #334155;
+  --badge-bus-border: rgba(203, 213, 225, 0.8);
+  --accent-bus: #64748b;
 
-  --status-live-bg: #ecfdf5;
-  --status-live-text: #047857;
-  --status-live-dot: #10b981;
+  --status-live-bg: #f1f4ec;
+  --status-live-text: #4d6039;
+  --status-live-dot: #6e8f4e;
 
-  --status-delay-bg: #fff1f2;
-  --status-delay-text: #be123c;
+  --status-delay-bg: #f6efef;
+  --status-delay-text: #7d3c44;
 
   /* Culori Semantice: Locatii studenti & Comunitate */
-  /* Spot (portocaliu inchis pe crem, contrast > 5.0:1) */
-  --badge-spot-bg: #fff7ed;
-  --badge-spot-text: #c2410c;
-  --badge-spot-border: rgba(254, 215, 170, 0.8);
+  /* Spot: espresso */
+  --badge-spot-bg: #f5f0eb;
+  --badge-spot-text: #6e4c36;
+  --badge-spot-border: #e4d8cc;
+  --accent-spot: #9c765a;
 
-  /* Social (albastru inchis pe albastru pal, contrast > 6.5:1) */
-  --badge-social-bg: #eff6ff;
-  --badge-social-text: #1d4ed8;
-  --badge-social-border: rgba(191, 219, 254, 0.8);
+  /* Social: petrol / otel */
+  --badge-social-bg: #eef3f5;
+  --badge-social-text: #365869;
+  --badge-social-border: #d3e0e6;
+  --accent-social: #5e8294;
+
+  /* Categorii Locatii (tonuri sterse, naturale) */
+  --spot-cafe-bg: #f5f0eb;
+  --spot-cafe-text: #6e4c36;
+  --spot-cafe-border: #e4d8cc;
+  --spot-cafe-accent: #9c765a;
+
+  --spot-pub-bg: #f6efef;
+  --spot-pub-text: #7d3c44;
+  --spot-pub-border: #e5d2d4;
+  --spot-pub-accent: #a6626a;
+
+  --spot-food-bg: #f1f4ec;
+  --spot-food-text: #4d6039;
+  --spot-food-border: #dae2cf;
+  --spot-food-accent: #788f5e;
+
+  --spot-study-bg: #eef3f5;
+  --spot-study-text: #365869;
+  --spot-study-border: #d3e0e6;
+  --spot-study-accent: #5e8294;
+
+  --spot-chill-bg: #f6f3ea;
+  --spot-chill-text: #756133;
+  --spot-chill-border: #e6dec8;
+  --spot-chill-accent: #a68f56;
 
   /*  Geometrie  */
   --radius-xs: 6px;
@@ -82,10 +116,128 @@
 
   /*  Glassmorphism */
   --glass-bg: rgba(255, 255, 255, 0.82);
+  --glass-border: rgba(255, 255, 255, 0.7);
   --glass-blur: blur(20px);
+  --color-surface-glass: rgba(255, 255, 255, 0.94);
+  --color-surface-glass-strong: rgba(255, 255, 255, 0.98);
+  --backdrop-bg: rgba(15, 23, 42, 0.45);
 
   /*  Layout */
-  --bottom-nav-height: 72px;
+  --bottom-nav-height: 60px;
+  --sidebar-width: 232px;
+  --touch-target-sm: 36px;
+  --touch-target-md: 44px;
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-top: env(safe-area-inset-top, 0px);
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+
+  /*  Culori de Brand (negru/gri neutru cu accent discret) */
+  --color-primary: #f5f5f5;
+  --color-primary-light: #d4d4d4;
+  --color-primary-dark: #ffffff;
+  --color-accent: #60a5fa;
+
+  /*  Fundal & Suprafete */
+  --color-bg: #000000;
+  --color-surface: #121212;
+  --color-surface-hover: #1c1c1c;
+  --color-border: #262626;
+  --color-border-subtle: #1c1c1c;
+  --color-border-dark: #383838;
+
+  /* Text & Tipografie */
+  --color-text-main: #f5f5f5;
+  --color-text-muted: #8e8e8e;
+  --color-text-secondary: #d4d4d4;
+  --color-text-tertiary: #666666;
+  --color-text-inverse: #0a0a0a;
+
+  /*  Selectie */
+  --color-selected-bg: #242424;
+  --color-selected-border: #404040;
+  --color-track-bg: #171717;
+
+  /*  Culori Semantice: Orar (paleta editoriala stearsa pe dark) */
+  --badge-lab-bg: rgba(181, 111, 119, 0.13);
+  --badge-lab-text: #d49aa1;
+  --badge-lab-border: rgba(181, 111, 119, 0.25);
+  --accent-lab: #915960;
+
+  --badge-seminar-bg: rgba(184, 162, 106, 0.13);
+  --badge-seminar-text: #d1c090;
+  --badge-seminar-border: rgba(184, 162, 106, 0.25);
+  --accent-seminar: #918054;
+
+  --badge-curs-bg: rgba(138, 161, 112, 0.13);
+  --badge-curs-text: #b3c79b;
+  --badge-curs-border: rgba(138, 161, 112, 0.25);
+  --accent-course: #6e8258;
+
+  /* Culori Semantice: Transport CTP (neutru, fara mov) */
+  --badge-bus-bg: #1f1f1f;
+  --badge-bus-text: #e5e5e5;
+  --badge-bus-border: #383838;
+  --accent-bus: #525252;
+
+  --status-live-bg: rgba(138, 161, 112, 0.13);
+  --status-live-text: #b3c79b;
+  --status-live-dot: #8ca86d;
+
+  --status-delay-bg: rgba(181, 111, 119, 0.13);
+  --status-delay-text: #d49aa1;
+
+  /* Culori Semantice: Locatii studenti & Comunitate */
+  --badge-spot-bg: rgba(176, 137, 104, 0.13);
+  --badge-spot-text: #cbb097;
+  --badge-spot-border: rgba(176, 137, 104, 0.25);
+  --accent-spot: #8c6d54;
+
+  --badge-social-bg: rgba(116, 159, 179, 0.13);
+  --badge-social-text: #9ec2d3;
+  --badge-social-border: rgba(116, 159, 179, 0.25);
+  --accent-social: #5b7e8f;
+
+  /* Categorii Locatii (tonuri sterse, naturale pe dark) */
+  --spot-cafe-bg: rgba(176, 137, 104, 0.13);
+  --spot-cafe-text: #cbb097;
+  --spot-cafe-border: rgba(176, 137, 104, 0.25);
+  --spot-cafe-accent: #8c6d54;
+
+  --spot-pub-bg: rgba(181, 111, 119, 0.13);
+  --spot-pub-text: #d49aa1;
+  --spot-pub-border: rgba(181, 111, 119, 0.25);
+  --spot-pub-accent: #915960;
+
+  --spot-food-bg: rgba(138, 161, 112, 0.13);
+  --spot-food-text: #b3c79b;
+  --spot-food-border: rgba(138, 161, 112, 0.25);
+  --spot-food-accent: #6e8258;
+
+  --spot-study-bg: rgba(116, 159, 179, 0.13);
+  --spot-study-text: #9ec2d3;
+  --spot-study-border: rgba(116, 159, 179, 0.25);
+  --spot-study-accent: #5b7e8f;
+
+  --spot-chill-bg: rgba(184, 162, 106, 0.13);
+  --spot-chill-text: #d1c090;
+  --spot-chill-border: rgba(184, 162, 106, 0.25);
+  --spot-chill-accent: #918054;
+
+  /*  Umbre */
+  --shadow-subtle: 0 1px 2px rgba(0, 0, 0, 0.5);
+  --shadow-card: 0 4px 16px -2px rgba(0, 0, 0, 0.55), 0 2px 6px -1px rgba(0, 0, 0, 0.35);
+  --shadow-card-hover: 0 12px 28px -4px rgba(0, 0, 0, 0.65), 0 4px 12px -2px rgba(0, 0, 0, 0.45);
+  --shadow-floating: 0 16px 36px -6px rgba(0, 0, 0, 0.75), 0 6px 16px -3px rgba(0, 0, 0, 0.55);
+
+  /*  Glassmorphism */
+  --glass-bg: rgba(18, 18, 18, 0.94);
+  --glass-border: #2a2a2a;
+  --color-surface-glass: rgba(18, 18, 18, 0.95);
+  --color-surface-glass-strong: rgba(18, 18, 18, 0.98);
+  --backdrop-bg: rgba(0, 0, 0, 0.72);
 }
 
 /* Reset */
@@ -95,17 +247,41 @@
   padding: 0;
 }
 
+html {
+  -webkit-text-size-adjust: 100%;
+}
+
 body {
   font-family: var(--font-family);
   background-color: var(--color-bg);
   color: var(--color-text-main);
   line-height: 1.5;
+  overscroll-behavior-y: none;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
 
+button,
+a,
+input,
+select,
+textarea,
+label {
+  -webkit-tap-highlight-color: transparent;
+}
+
+button,
+a {
+  touch-action: manipulation;
+}
+
 button {
   font-family: inherit;
+}
+
+select option {
+  background-color: var(--color-surface);
+  color: var(--color-text-main);
 }
 
 /* Focus vizibil pentru navigarea din tastatura */

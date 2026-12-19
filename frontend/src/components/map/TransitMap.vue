@@ -3,8 +3,14 @@ import { nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import {
+  Check,
+  ChevronRight,
+  Clock,
   Crosshair,
+  GraduationCap,
+  Layers,
   RotateCcw,
+  Sparkles,
   ZoomIn,
   ZoomOut,
 } from 'lucide-vue-next'
@@ -25,6 +31,7 @@ import {
   CLUJ_DEFAULT_ZOOM,
 } from '../../constants/uiOptions'
 import { transitService } from '../../services/transitService'
+import { useThemeStore } from '../../stores/themeStore'
 
 interface Props {
   selectedLine?: string
@@ -37,6 +44,8 @@ interface Props {
   showFacultyPois?: boolean
   studentSpots?: StudentSpot[]
   showStudentSpots?: boolean
+  hasDirections?: boolean
+  nextClassLabel?: string | null
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -50,12 +59,17 @@ const props = withDefaults(defineProps<Props>(), {
   showFacultyPois: false,
   studentSpots: () => [],
   showStudentSpots: false,
+  hasDirections: false,
+  nextClassLabel: null,
 })
 
 type LocationState = 'requesting' | 'active' | 'denied' | 'unavailable'
 
 const emit = defineEmits<{
   (e: 'update:selectedLine', line: string): void
+  (e: 'update:showFacultyPois', value: boolean): void
+  (e: 'update:showStudentSpots', value: boolean): void
+  (e: 'routeToNextClass'): void
   (e: 'stopSelect', stop: TransitStop): void
   (e: 'vehicleSelect', vehicle: TransitVehicle): void
   (e: 'userLocated', location: UserLocation): void
@@ -71,6 +85,48 @@ const mapInstance = shallowRef<L.Map | null>(null)
 const userLocation = ref<UserLocation | null>(null)
 const hasRealGps = ref(false)
 const locationState = ref<LocationState>('requesting')
+const isLayersMenuOpen = ref(false)
+const layersControlRef = ref<HTMLDivElement | null>(null)
+
+function handleLayersPointerDown(event: PointerEvent) {
+  const target = event.target as Node | null
+  if (!target) return
+  if (layersControlRef.value?.contains(target)) return
+  closeLayersMenu()
+}
+
+function handleLayersKeyDown(event: KeyboardEvent) {
+  if (event.key === 'Escape') {
+    closeLayersMenu()
+  }
+}
+
+function openLayersMenu() {
+  isLayersMenuOpen.value = true
+  document.addEventListener('pointerdown', handleLayersPointerDown)
+  document.addEventListener('keydown', handleLayersKeyDown)
+}
+
+function closeLayersMenu() {
+  if (!isLayersMenuOpen.value) return
+  isLayersMenuOpen.value = false
+  document.removeEventListener('pointerdown', handleLayersPointerDown)
+  document.removeEventListener('keydown', handleLayersKeyDown)
+}
+
+function toggleLayersMenu() {
+  if (isLayersMenuOpen.value) {
+    closeLayersMenu()
+  } else {
+    openLayersMenu()
+  }
+}
+
+function handleSelectNextClass() {
+  if (!props.nextClassLabel) return
+  closeLayersMenu()
+  emit('routeToNextClass')
+}
 
 // Layer groups for clean management
 const linesLayer = shallowRef<L.LayerGroup>(L.layerGroup())
@@ -104,11 +160,20 @@ let userAccuracyCircleRef: L.Circle | null = null
 let hasCenteredOnUser = false
 let pendingCenterOnUser = false
 
-const TRANSIT_LINE_COLOR = '#7c3aed'
-const WALK_LINE_COLOR = '#475569'
+const themeStore = useThemeStore()
+
+function getTransitLineColor(): string {
+  return themeStore.isDark ? '#3b82f6' : '#2563eb'
+}
+
+function getLineCasingColor(): string {
+  return themeStore.isDark ? '#000000' : '#ffffff'
+}
+
+const WALK_LINE_COLOR = '#525252'
 
 function resolveRouteColor(_lineName?: string): string {
-  return TRANSIT_LINE_COLOR
+  return getTransitLineColor()
 }
 
 function resolveVehicleLine(v: TransitVehicle): string | null {
@@ -122,9 +187,10 @@ function resolveVehicleLine(v: TransitVehicle): string | null {
 
 function fitBoundsWithSheetPadding(bounds: L.LatLngBounds) {
   if (!mapInstance.value || !bounds.isValid()) return
+  const isDesktop = window.innerWidth >= 900
   mapInstance.value.fitBounds(bounds, {
-    paddingTopLeft: [40, 88],
-    paddingBottomRight: [56, 300],
+    paddingTopLeft: isDesktop ? [436, 48] : [40, 170],
+    paddingBottomRight: isDesktop ? [72, 48] : [56, 300],
     maxZoom: 16,
   })
 }
@@ -219,7 +285,7 @@ function createPoiIcon(poi: FacultyPoi) {
     building: '#2563eb',
     library: '#047857',
     canteen: '#d97706',
-    dorm: '#7c3aed',
+    dorm: '#525252',
     secretariat: '#475569',
   }
   const bg = colorMap[poi.category] || '#2563eb'
@@ -365,9 +431,9 @@ function renderLines() {
       lineJoin: 'round',
     }).addTo(linesLayer.value)
 
-    // 2. White casing for clear contrast over OSM map
+    // 2. High-contrast casing over OSM map
     L.polyline(latLngs, {
-      color: '#ffffff',
+      color: getLineCasingColor(),
       weight: 7,
       opacity: 0.92,
       lineCap: 'round',
@@ -691,13 +757,17 @@ function renderDestination() {
   destMarker.addTo(destinationLayer.value)
 
   // Rute alternative secundare (apasabile pe harta)
-  if (props.alternativeRoutes && props.alternativeRoutes.length > 0) {
+  if (
+    props.routeData?.mode !== 'walk' &&
+    props.alternativeRoutes &&
+    props.alternativeRoutes.length > 0
+  ) {
     props.alternativeRoutes.forEach((alt) => {
       if (!alt.path || alt.path.length < 2) return
       const altLatLngs: L.LatLngExpression[] = alt.path.map((p) => [p[0], p[1]])
 
       L.polyline(altLatLngs, {
-        color: '#ffffff',
+        color: getLineCasingColor(),
         weight: 6.5,
         opacity: 0.75,
         lineCap: 'round',
@@ -743,7 +813,7 @@ function renderDestination() {
 
     if (walkLatLngs.length >= 2) {
       L.polyline(walkLatLngs, {
-        color: '#ffffff',
+        color: getLineCasingColor(),
         weight: 7,
         opacity: 0.85,
         lineCap: 'round',
@@ -779,20 +849,20 @@ function renderDestination() {
     // 2. Transit leg: boarding stop -> alighting stop (uniform solid style)
     if (rd.transitPath && rd.transitPath.length >= 2) {
       const transitLatLngs: L.LatLngExpression[] = rd.transitPath.map((p) => [p[0], p[1]])
-      const lineColor = TRANSIT_LINE_COLOR
+      const lineColor = getTransitLineColor()
 
       // Halo
       L.polyline(transitLatLngs, {
         color: lineColor,
         weight: 10,
-        opacity: 0.25,
+        opacity: 0.22,
         lineCap: 'round',
         lineJoin: 'round',
       }).addTo(routeToDestinationLayer.value)
 
-      // White casing
+      // High-contrast casing
       L.polyline(transitLatLngs, {
-        color: '#ffffff',
+        color: getLineCasingColor(),
         weight: 7,
         opacity: 0.92,
         lineCap: 'round',
@@ -1177,6 +1247,16 @@ watch(
   { deep: true },
 )
 
+watch(
+  () => themeStore.isDark,
+  () => {
+    renderLines()
+    renderStops()
+    renderDestination()
+    renderVehicles()
+  },
+)
+
 /**
  * Load all transit data
  */
@@ -1222,6 +1302,7 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  closeLayersMenu()
   if (permissionStatus) {
     permissionStatus.onchange = null
     permissionStatus = null
@@ -1253,7 +1334,77 @@ onUnmounted(() => {
     <div ref="mapContainer" class="leaflet-map-element" />
 
     <!-- Side Floating Action Controls -->
-    <div class="map-fab-column">
+    <div class="map-fab-column" :class="{ 'has-directions': hasDirections }">
+      <!-- Map layers & next class menu -->
+      <div ref="layersControlRef" class="layers-control-wrap">
+        <button
+          type="button"
+          class="fab-btn layers-btn"
+          :class="{ 'is-open': isLayersMenuOpen }"
+          title="Straturi și opțiuni hartă"
+          aria-label="Straturi și opțiuni hartă"
+          aria-haspopup="menu"
+          :aria-expanded="isLayersMenuOpen"
+          @click="toggleLayersMenu"
+        >
+          <Layers :size="18" :stroke-width="2.2" />
+          <span
+            v-if="(showFacultyPois || showStudentSpots) && !isLayersMenuOpen"
+            class="layers-active-dot"
+            aria-hidden="true"
+          />
+        </button>
+
+        <div v-if="isLayersMenuOpen" class="layers-popover" role="menu" aria-label="Opțiuni hartă">
+          <button
+            type="button"
+            role="menuitemcheckbox"
+            class="layers-option"
+            :class="{ selected: showFacultyPois }"
+            :aria-checked="showFacultyPois"
+            @click="emit('update:showFacultyPois', !showFacultyPois)"
+          >
+            <GraduationCap :size="15" :stroke-width="2.2" class="layers-option-icon" />
+            <span class="layers-option-text">
+              <span class="layers-option-title">Clădiri UBB</span>
+            </span>
+            <Check v-if="showFacultyPois" :size="15" :stroke-width="2.4" class="layers-option-check" />
+          </button>
+
+          <button
+            type="button"
+            role="menuitemcheckbox"
+            class="layers-option"
+            :class="{ selected: showStudentSpots }"
+            :aria-checked="showStudentSpots"
+            @click="emit('update:showStudentSpots', !showStudentSpots)"
+          >
+            <Sparkles :size="15" :stroke-width="2.2" class="layers-option-icon" />
+            <span class="layers-option-text">
+              <span class="layers-option-title">Locații studenți</span>
+            </span>
+            <Check v-if="showStudentSpots" :size="15" :stroke-width="2.4" class="layers-option-check" />
+          </button>
+
+          <div class="layers-divider" />
+
+          <button
+            type="button"
+            role="menuitem"
+            class="layers-option next-class-option"
+            :disabled="!nextClassLabel"
+            @click="handleSelectNextClass"
+          >
+            <Clock :size="15" :stroke-width="2.2" class="layers-option-icon" />
+            <span class="layers-option-text">
+              <span class="layers-option-title">Următorul curs</span>
+              <span class="layers-option-sub">{{ nextClassLabel || 'Niciun curs programat' }}</span>
+            </span>
+            <ChevronRight v-if="nextClassLabel" :size="15" :stroke-width="2.2" class="layers-option-arrow" />
+          </button>
+        </div>
+      </div>
+
       <!-- Locate user -->
       <button
         type="button"
@@ -1318,22 +1469,144 @@ onUnmounted(() => {
   z-index: 1;
 }
 
-/* Floating Actions Column (top right, sub bara de cautare si filtre) */
+/* Floating Actions Column (top right, sub bara de cautare) */
 .map-fab-column {
   position: absolute;
-  top: 118px;
-  right: 14px;
+  top: calc(70px + var(--safe-top));
+  right: 12px;
   display: flex;
   flex-direction: column;
   gap: 8px;
   z-index: 500;
+  transition: top 0.2s ease;
+}
+
+.map-fab-column.has-directions {
+  top: calc(176px + var(--safe-top));
+}
+
+.layers-control-wrap {
+  position: relative;
+}
+
+.layers-btn {
+  position: relative;
+}
+
+.layers-btn.is-open {
+  background: var(--color-primary);
+  color: var(--color-text-inverse);
+  border-color: var(--color-primary);
+}
+
+.layers-active-dot {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--color-primary);
+}
+
+.layers-popover {
+  position: absolute;
+  top: 0;
+  right: calc(100% + 10px);
+  width: 228px;
+  max-width: calc(100vw - 80px);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-floating);
+  padding: 5px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  z-index: 600;
+}
+
+.layers-option {
+  width: 100%;
+  min-height: 38px;
+  padding: 8px 10px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-family: inherit;
+  font-size: 0.82rem;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.layers-option:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+@media (hover: hover) {
+  .layers-option:hover:not(:disabled):not(.selected) {
+    background: var(--color-surface-hover);
+    color: var(--color-text-main);
+  }
+}
+
+.layers-option.selected {
+  background: var(--color-selected-bg);
+  color: var(--color-text-main);
+  font-weight: 700;
+}
+
+.layers-option-icon,
+.layers-option-check,
+.layers-option-arrow {
+  flex-shrink: 0;
+}
+
+.layers-option-arrow {
+  color: var(--color-text-muted);
+}
+
+.layers-option-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.layers-option-title {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.layers-option-sub {
+  font-size: 0.7rem;
+  font-weight: 500;
+  color: var(--color-text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.layers-divider {
+  height: 1px;
+  background: var(--color-border-subtle);
+  margin: 3px 4px;
 }
 
 .fab-btn {
   width: 40px;
   height: 40px;
   border-radius: var(--radius-full);
-  background: rgba(255, 255, 255, 0.95);
+  background: var(--color-surface-glass);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
   border: 1px solid var(--color-border);
@@ -1351,17 +1624,19 @@ onUnmounted(() => {
 }
 
 .locate-btn {
-  color: #2563eb;
+  color: var(--color-accent);
 }
 
-.locate-btn:hover {
-  background-color: #eff6ff;
+@media (hover: hover) {
+  .locate-btn:hover {
+    background-color: var(--badge-social-bg);
+  }
 }
 
 .zoom-btn-group {
   display: flex;
   flex-direction: column;
-  background: rgba(255, 255, 255, 0.95);
+  background: var(--color-surface-glass);
   border-radius: var(--radius-md);
   border: 1px solid var(--color-border);
   box-shadow: var(--shadow-card);
@@ -1379,10 +1654,67 @@ onUnmounted(() => {
 .zoom-btn-group .zoom-in {
   border-bottom: 1px solid var(--color-border);
 }
+
+@media (max-width: 600px) {
+  .fab-btn {
+    width: 44px;
+    height: 44px;
+  }
+
+  .zoom-btn-group .fab-btn {
+    width: 44px;
+    height: 40px;
+  }
+
+  .layers-option {
+    min-height: 42px;
+  }
+}
+
+@media (min-width: 900px) {
+  .map-fab-column,
+  .map-fab-column.has-directions {
+    top: 16px;
+    right: 16px;
+  }
+}
 </style>
 
 <!-- Global overrides for Leaflet DOM elements -->
 <style>
+:root[data-theme='dark'] .transit-map-wrapper .leaflet-container {
+  background: var(--color-bg);
+}
+
+:root[data-theme='dark'] .transit-map-wrapper .leaflet-tile-pane {
+  filter: grayscale(100%) invert(100%) brightness(88%) contrast(95%);
+}
+
+:root[data-theme='dark'] .transit-map-wrapper .destination-label-tag {
+  background: #171717;
+  color: #f5f5f5;
+  border: 1px solid #383838;
+}
+
+:root[data-theme='dark'] .transit-map-wrapper .vehicle-pin {
+  background-color: #f5f5f5 !important;
+  color: #0a0a0a;
+  border: 1.5px solid #000000;
+}
+
+:root[data-theme='dark'] .transit-map-wrapper .vehicle-sonar-ping {
+  border-color: #a3a3a3 !important;
+}
+
+:root[data-theme='dark'] .transit-map-wrapper .leaflet-control-attribution {
+  background: var(--color-surface-glass);
+  color: var(--color-text-muted);
+}
+
+:root[data-theme='dark'] .transit-map-wrapper .leaflet-control-attribution a {
+  color: var(--color-accent);
+}
+
 /* User location marker styling */
 .custom-user-marker-wrapper {
   display: flex;
@@ -1426,12 +1758,12 @@ onUnmounted(() => {
   width: 14px;
   height: 14px;
   border-radius: 50%;
-  background-color: #ffffff;
-  border: 2px solid #64748b;
+  background-color: var(--color-surface);
+  border: 2px solid var(--color-text-muted);
   display: flex;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
   transition: transform 0.15s ease, border-color 0.15s ease;
 }
 
@@ -1439,17 +1771,17 @@ onUnmounted(() => {
   width: 4px;
   height: 4px;
   border-radius: 50%;
-  background-color: #64748b;
+  background-color: var(--color-text-muted);
 }
 
 .stop-pin.active-pin {
-  border-color: #7c3aed;
-  background-color: #f5f3ff;
+  border-color: var(--color-text-main);
+  background-color: var(--color-surface-hover);
   transform: scale(1.25);
 }
 
 .stop-pin.active-pin .stop-inner-dot {
-  background-color: #7c3aed;
+  background-color: var(--color-text-main);
 }
 
 /* Vehicle marker styling */
@@ -1501,8 +1833,14 @@ onUnmounted(() => {
   padding: 0 !important;
   border-radius: var(--radius-md) !important;
   box-shadow: var(--shadow-floating) !important;
+  background: var(--color-surface) !important;
+  color: var(--color-text-main) !important;
   border: 1px solid var(--color-border);
   overflow: hidden;
+}
+
+.leaflet-popup-tip {
+  background: var(--color-surface) !important;
 }
 
 .leaflet-popup-content {
@@ -1569,7 +1907,7 @@ onUnmounted(() => {
 .live-status-pill {
   display: inline-block;
   font-size: 0.68rem;
-  color: #047857;
+  color: var(--status-live-text);
   font-weight: 600;
 }
 
@@ -1579,6 +1917,8 @@ onUnmounted(() => {
   font-weight: 600 !important;
   border-radius: var(--radius-sm) !important;
   box-shadow: var(--shadow-subtle) !important;
+  background: var(--color-surface) !important;
+  color: var(--color-text-main) !important;
   border: 1px solid var(--color-border) !important;
 }
 
@@ -1710,8 +2050,8 @@ onUnmounted(() => {
 
 .destination-badge {
   display: inline-block;
-  background: #fee2e2;
-  color: #dc2626;
+  background: var(--badge-lab-bg);
+  color: var(--badge-lab-text);
   font-size: 0.65rem;
   font-weight: 800;
   text-transform: uppercase;
@@ -1759,9 +2099,9 @@ onUnmounted(() => {
 .spot-label-tag {
   position: absolute;
   top: 26px;
-  background: rgba(255, 255, 255, 0.94);
-  color: #0f172a;
-  border: 1px solid rgba(203, 213, 225, 0.9);
+  background: var(--color-surface-glass);
+  color: var(--color-text-main);
+  border: 1px solid var(--color-border-dark);
   padding: 1px 6px;
   border-radius: var(--radius-xs);
   font-size: 0.62rem;
@@ -1772,8 +2112,8 @@ onUnmounted(() => {
 }
 
 .spot-label-tag {
-  border-color: rgba(253, 186, 116, 0.95);
-  color: #9a3412;
+  border-color: var(--badge-spot-border);
+  color: var(--badge-spot-text);
 }
 
 .poi-popup-content {
@@ -1792,39 +2132,39 @@ onUnmounted(() => {
   font-weight: 800;
   text-transform: uppercase;
   letter-spacing: 0.03em;
-  background: #eff6ff;
-  color: #1d4ed8;
+  background: var(--badge-social-bg);
+  color: var(--badge-social-text);
   padding: 2px 6px;
   border-radius: var(--radius-full);
 }
 
 .poi-popup-badge.spot {
-  background: #fff7ed;
-  color: #c2410c;
+  background: var(--badge-spot-bg);
+  color: var(--badge-spot-text);
 }
 
 .poi-popup-title {
   font-size: 0.84rem;
   font-weight: 800;
-  color: #0f172a;
+  color: var(--color-text-main);
 }
 
 .poi-popup-sub {
   font-size: 0.72rem;
-  color: #64748b;
+  color: var(--color-text-muted);
 }
 
 .poi-popup-meta {
   font-size: 0.72rem;
-  color: #334155;
+  color: var(--color-text-secondary);
   font-weight: 600;
 }
 
 .popup-route-btn {
   margin-top: 4px;
   border: none;
-  background: #0f172a;
-  color: #ffffff;
+  background: var(--color-primary);
+  color: var(--color-text-inverse);
   font-size: 0.72rem;
   font-weight: 700;
   padding: 6px 10px;
@@ -1834,6 +2174,6 @@ onUnmounted(() => {
 }
 
 .popup-route-btn:hover {
-  background: #334155;
+  background: var(--color-primary-light);
 }
 </style>

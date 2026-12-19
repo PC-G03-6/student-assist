@@ -85,7 +85,6 @@ defineProps<{
 
 .live .badge-dot {
   background-color: var(--status-live-dot);
-  box-shadow: 0 0 8px var(--status-live-dot);
   animation: pulse-glow 2s infinite ease-in-out;
 }
 

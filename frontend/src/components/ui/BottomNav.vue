@@ -11,9 +11,9 @@ const authStore = useAuthStore()
 const navItems = computed(() => [
   { label: 'Orar', path: '/schedule', icon: CalendarDays },
   { label: 'Transport', path: '/transit', icon: Bus },
-  { label: 'Locatii', path: '/spots', icon: Compass },
+  { label: 'Locații', path: '/spots', icon: Compass },
   ...(authStore.isAuthenticated
-    ? [{ label: 'Studenti', path: '/connect', icon: Users }]
+    ? [{ label: 'Studenți', path: '/connect', icon: Users }]
     : []),
   { label: 'Profil', path: '/profile', icon: User },
 ])
@@ -21,7 +21,11 @@ const navItems = computed(() => [
 
 <template>
   <div class="bottom-nav-wrapper">
-    <nav class="bottom-dock" aria-label="Navigatie principala">
+    <div class="sidebar-brand">
+      <span class="brand-title">Student Assist</span>
+      <span class="brand-subtitle">UBB Cluj-Napoca</span>
+    </div>
+    <nav class="bottom-dock" aria-label="Navigație principală">
       <button
         v-for="item in navItems"
         :key="item.path"
@@ -31,7 +35,12 @@ const navItems = computed(() => [
         :aria-current="route.path === item.path ? 'page' : undefined"
         @click="router.push(item.path)"
       >
-        <component :is="item.icon" class="tab-icon" :size="20" :stroke-width="2" />
+        <component
+          :is="item.icon"
+          class="tab-icon"
+          :size="20"
+          :stroke-width="route.path === item.path ? 2.3 : 1.8"
+        />
         <span class="tab-label">{{ item.label }}</span>
       </button>
     </nav>
@@ -44,59 +53,151 @@ const navItems = computed(() => [
   bottom: 0;
   left: 0;
   right: 0;
-  display: flex;
-  justify-content: center;
-  padding: 0 16px calc(14px + env(safe-area-inset-bottom)) 16px;
-  pointer-events: none;
+  background-color: var(--color-surface);
+  border-top: 1px solid var(--color-border);
+  padding-bottom: var(--safe-bottom);
   z-index: 100;
 }
 
+.sidebar-brand {
+  display: none;
+}
+
 .bottom-dock {
-  pointer-events: auto;
   width: 100%;
-  max-width: 460px;
+  max-width: 580px;
+  margin: 0 auto;
   height: 60px;
-  background-color: var(--glass-bg);
-  backdrop-filter: var(--glass-blur);
-  -webkit-backdrop-filter: var(--glass-blur);
-  border: 1px solid rgba(255, 255, 255, 0.7);
-  box-shadow: var(--shadow-floating);
-  border-radius: var(--radius-full);
   display: flex;
-  align-items: center;
-  justify-content: space-around;
-  padding: 4px 8px;
+  align-items: stretch;
+  padding: 0 4px;
 }
 
 .dock-tab {
   flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 2px;
-  min-height: 48px;
+  gap: 3px;
   background: none;
   border: none;
   cursor: pointer;
   color: var(--color-text-muted);
-  font-size: 0.72rem;
-  font-weight: 600;
-  transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
-  padding: 4px 6px;
-  border-radius: var(--radius-full);
+  font-size: 0.68rem;
+  font-weight: 500;
+  transition:
+    opacity 0.14s ease,
+    color 0.18s ease;
+  padding: 6px 2px;
+}
+
+.dock-tab:active {
+  opacity: 0.65;
 }
 
 .tab-icon {
-  transition: transform 0.2s ease;
+  flex-shrink: 0;
 }
 
-.dock-tab:hover {
-  color: var(--color-text-main);
+.tab-label {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (hover: hover) {
+  .dock-tab:hover {
+    color: var(--color-text-main);
+  }
 }
 
 .dock-tab.active {
   color: var(--color-text-main);
-  background-color: var(--color-selected-bg);
+  font-weight: 700;
+}
+
+@media (max-width: 380px) {
+  .bottom-dock {
+    height: 56px;
+  }
+
+  .dock-tab {
+    font-size: 0.64rem;
+    gap: 2px;
+  }
+}
+
+@media (min-width: 900px) {
+  .bottom-nav-wrapper {
+    top: 0;
+    bottom: 0;
+    left: 0;
+    right: auto;
+    width: var(--sidebar-width);
+    border-top: none;
+    border-right: 1px solid var(--color-border);
+    padding: 22px 12px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+  }
+
+  .sidebar-brand {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 0 10px 14px;
+    border-bottom: 1px solid var(--color-border-subtle);
+  }
+
+  .brand-title {
+    font-size: 1rem;
+    font-weight: 800;
+    letter-spacing: -0.02em;
+    color: var(--color-text-main);
+    line-height: 1.2;
+  }
+
+  .brand-subtitle {
+    font-size: 0.72rem;
+    font-weight: 500;
+    color: var(--color-text-muted);
+  }
+
+  .bottom-dock {
+    max-width: none;
+    height: auto;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
+    padding: 0;
+  }
+
+  .dock-tab {
+    flex: none;
+    flex-direction: row;
+    justify-content: flex-start;
+    gap: 11px;
+    padding: 10px 12px;
+    border-radius: var(--radius-sm);
+    font-size: 0.88rem;
+    font-weight: 600;
+  }
+
+  .dock-tab.active {
+    background-color: var(--color-selected-bg);
+    color: var(--color-text-main);
+    font-weight: 700;
+  }
+
+  @media (hover: hover) {
+    .dock-tab:hover:not(.active) {
+      background-color: var(--color-surface-hover);
+      color: var(--color-text-main);
+    }
+  }
 }
 </style>

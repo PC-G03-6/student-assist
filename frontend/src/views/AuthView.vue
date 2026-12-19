@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { Lock, LogIn, Mail, Sparkles, UserPlus } from 'lucide-vue-next'
 import AppButton from '../components/ui/AppButton.vue'
 import AppCard from '../components/ui/AppCard.vue'
+import AppDropdown from '../components/ui/AppDropdown.vue'
 import AppSegmented from '../components/ui/AppSegmented.vue'
 import { FACULTY_OPTIONS } from '../constants/uiOptions'
 import { useAuthStore } from '../stores/authStore'
@@ -33,6 +34,18 @@ const modeOptions = [
   { value: 'register', label: 'Creare cont' },
 ]
 
+const facultyDropdownOptions = FACULTY_OPTIONS.map((fac) => ({
+  value: fac.id,
+  label: fac.shortName,
+}))
+
+const yearDropdownOptions = [
+  { value: 'Anul 1', label: 'Anul 1' },
+  { value: 'Anul 2', label: 'Anul 2' },
+  { value: 'Anul 3', label: 'Anul 3' },
+  { value: 'Master', label: 'Master' },
+]
+
 const loginForm = reactive({
   email: '',
   password: '',
@@ -43,7 +56,7 @@ const registerForm = reactive({
   email: '',
   password: '',
   facultyId: 'fmi' as FacultyId,
-  specialization: 'Informatica Romana',
+  specialization: 'Informatică Română',
   year: 'Anul 1',
   group: '211',
 })
@@ -92,7 +105,7 @@ function selectRegisterGroup(groupId: string, specializationId: string) {
 async function submitLogin() {
   errorMsg.value = ''
   if (!loginForm.email.trim() || !loginForm.password) {
-    errorMsg.value = 'Introdu adresa de email si parola.'
+    errorMsg.value = 'Introdu adresa de email și parola.'
     return
   }
   try {
@@ -102,7 +115,7 @@ async function submitLogin() {
     })
     await router.replace(resolveSafeRedirect())
   } catch (err) {
-    errorMsg.value = err instanceof Error ? err.message : 'Autentificare esuata.'
+    errorMsg.value = err instanceof Error ? err.message : 'Autentificare eșuată.'
   }
 }
 
@@ -117,7 +130,7 @@ async function submitRegister() {
     return
   }
   if (registerForm.password.length < 6) {
-    errorMsg.value = 'Parola trebuie sa aiba cel putin 6 caractere.'
+    errorMsg.value = 'Parola trebuie să aibă cel puțin 6 caractere.'
     return
   }
   try {
@@ -126,7 +139,7 @@ async function submitRegister() {
       email: registerForm.email.trim(),
       password: registerForm.password,
       facultyId: registerForm.facultyId,
-      specialization: registerForm.specialization.trim() || 'Informatica',
+      specialization: registerForm.specialization.trim() || 'Informatică',
       year: registerForm.year,
       group: registerForm.group.trim() || '211',
     })
@@ -142,12 +155,12 @@ async function submitRegister() {
     <header class="page-header">
       <h1 class="main-title">Cont Student Assist</h1>
       <p class="subtitle">
-        Autentifica-te pentru a accesa comunitatea de studenti si recomandarile
+        Autentifică-te pentru a accesa comunitatea de studenți și recomandările
       </p>
     </header>
 
     <div class="mode-switch">
-      <AppSegmented v-model="mode" :options="modeOptions" />
+      <AppSegmented v-model="mode" :options="modeOptions" full-width />
     </div>
 
     <!-- LOGIN -->
@@ -169,7 +182,7 @@ async function submitRegister() {
         </div>
 
         <div class="form-field">
-          <label class="field-label" for="login-pass">Parola</label>
+          <label class="field-label" for="login-pass">Parolă</label>
           <div class="input-with-icon">
             <Lock :size="15" :stroke-width="2" class="muted-icon" />
             <input
@@ -185,9 +198,9 @@ async function submitRegister() {
 
         <p v-if="errorMsg" class="form-error">{{ errorMsg }}</p>
 
-        <AppButton variant="primary" type="submit" :disabled="authStore.isLoading">
+        <AppButton variant="primary" type="submit" block :disabled="authStore.isLoading">
           <LogIn :size="15" :stroke-width="2.2" />
-          <span>{{ authStore.isLoading ? 'Se autentifica...' : 'Autentifica-te' }}</span>
+          <span>{{ authStore.isLoading ? 'Se autentifică...' : 'Autentifică-te' }}</span>
         </AppButton>
       </form>
 
@@ -197,7 +210,7 @@ async function submitRegister() {
           <span>Cont demo: <strong>alex.popescu@stud.ubbcluj.ro</strong> / <code>student123</code></span>
         </div>
         <button type="button" class="demo-fill-btn" @click="fillDemoAccount">
-          Completeaza demo
+          Completează demo
         </button>
       </div>
     </AppCard>
@@ -230,7 +243,7 @@ async function submitRegister() {
         </div>
 
         <div class="form-field">
-          <label class="field-label" for="reg-pass">Parola (minim 6 caractere) *</label>
+          <label class="field-label" for="reg-pass">Parolă (minim 6 caractere) *</label>
           <input
             id="reg-pass"
             v-model="registerForm.password"
@@ -244,28 +257,27 @@ async function submitRegister() {
         <div class="form-row-2">
           <div class="form-field">
             <label class="field-label" for="reg-fac">Facultate</label>
-            <select id="reg-fac" v-model="registerForm.facultyId" class="text-input">
-              <option v-for="fac in FACULTY_OPTIONS" :key="fac.id" :value="fac.id">
-                {{ fac.shortName }}
-              </option>
-            </select>
+            <AppDropdown
+              id="reg-fac"
+              v-model="registerForm.facultyId"
+              :options="facultyDropdownOptions"
+            />
           </div>
 
           <div class="form-field">
-            <label class="field-label" for="reg-year">An & Grupa</label>
+            <label class="field-label" for="reg-year">An & Grupă</label>
             <div class="inline-pair">
-              <select v-model="registerForm.year" class="text-input" aria-label="An">
-                <option value="Anul 1">Anul 1</option>
-                <option value="Anul 2">Anul 2</option>
-                <option value="Anul 3">Anul 3</option>
-                <option value="Master">Master</option>
-              </select>
+              <AppDropdown
+                v-model="registerForm.year"
+                :options="yearDropdownOptions"
+                aria-label="An"
+              />
               <input
                 id="reg-year"
                 v-model="registerForm.group"
                 type="text"
                 class="text-input"
-                placeholder="Grupa"
+                placeholder="Grupă"
               />
             </div>
           </div>
@@ -292,15 +304,15 @@ async function submitRegister() {
             v-model="registerForm.specialization"
             type="text"
             class="text-input"
-            placeholder="ex: Informatica Romana"
+            placeholder="ex: Informatică Română"
           />
         </div>
 
         <p v-if="errorMsg" class="form-error">{{ errorMsg }}</p>
 
-        <AppButton variant="primary" type="submit" :disabled="authStore.isLoading">
+        <AppButton variant="primary" type="submit" block :disabled="authStore.isLoading">
           <UserPlus :size="15" :stroke-width="2.2" />
-          <span>{{ authStore.isLoading ? 'Se creeaza contul...' : 'Creeaza cont' }}</span>
+          <span>{{ authStore.isLoading ? 'Se creează contul...' : 'Creează cont' }}</span>
         </AppButton>
       </form>
     </AppCard>
@@ -312,7 +324,7 @@ async function submitRegister() {
   max-width: 580px;
   margin: 0 auto;
   padding: 18px 16px;
-  padding-bottom: 104px;
+  padding-bottom: calc(104px + var(--safe-bottom));
 }
 
 .page-header {
@@ -425,16 +437,22 @@ async function submitRegister() {
   background: var(--color-surface-hover);
   color: var(--color-text-secondary);
   border-radius: var(--radius-full);
-  padding: 3px 10px;
-  font-size: 0.72rem;
+  min-height: 34px;
+  padding: 5px 12px;
+  font-size: 0.78rem;
   font-weight: 700;
   cursor: pointer;
+  transition: transform 0.12s ease, background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.quick-group-pill:active {
+  transform: scale(0.95);
 }
 
 .quick-group-pill.active {
-  background: var(--color-selected-bg);
-  border-color: var(--color-selected-border);
-  color: var(--color-text-main);
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+  color: var(--color-text-inverse);
 }
 
 .form-error {
@@ -472,14 +490,62 @@ async function submitRegister() {
   background: var(--color-surface-hover);
   color: var(--color-text-main);
   border-radius: var(--radius-full);
-  padding: 4px 10px;
-  font-size: 0.72rem;
+  min-height: 36px;
+  padding: 6px 14px;
+  font-size: 0.78rem;
   font-weight: 700;
   cursor: pointer;
+  transition: transform 0.12s ease;
+}
+
+.demo-fill-btn:active {
+  transform: scale(0.96);
 }
 
 .muted-icon {
   color: var(--color-text-tertiary);
   flex-shrink: 0;
+}
+
+@media (max-width: 600px) {
+  .input-with-icon {
+    min-height: 44px;
+  }
+
+  .bare-input,
+  .text-input {
+    font-size: 16px;
+  }
+
+  .text-input {
+    min-height: 42px;
+  }
+}
+
+@media (max-width: 480px) {
+  .form-row-2 {
+    grid-template-columns: 1fr;
+  }
+
+  .demo-hint {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .demo-fill-btn {
+    width: 100%;
+    text-align: center;
+  }
+}
+
+@media (min-width: 900px) {
+  .page {
+    max-width: 460px;
+    min-height: 100dvh;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    padding: 32px 20px;
+  }
 }
 </style>

@@ -1,10 +1,14 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import {
+  ArrowUpDown,
   Check,
+  ChevronDown,
   MapPin,
   MessageCircle,
+  Search,
   Send,
+  SlidersHorizontal,
   UserCheck,
   UserPlus,
   Users,
@@ -13,8 +17,7 @@ import {
 import AppBadge from '../components/ui/AppBadge.vue'
 import AppButton from '../components/ui/AppButton.vue'
 import AppCard from '../components/ui/AppCard.vue'
-import AppChip from '../components/ui/AppChip.vue'
-import AppSegmented from '../components/ui/AppSegmented.vue'
+import AppDropdown from '../components/ui/AppDropdown.vue'
 import { INTEREST_CATALOG } from '../constants/uiOptions'
 import { useCommunityStore } from '../stores/communityStore'
 import type { FacultyId, StudentPeer } from '../types/community'
@@ -23,21 +26,21 @@ const communityStore = useCommunityStore()
 
 const activeTab = ref<'discover' | 'connections'>('discover')
 
-const tabOptions = computed(() => {
-  const badgeCount =
-    communityStore.incomingRequests.length + communityStore.connectedStudents.length
-  return [
-    { value: 'discover', label: 'Descopera' },
-    { value: 'connections', label: `Conexiuni (${badgeCount})` },
-  ]
-})
+const incomingCount = computed(() => communityStore.incomingRequests.length)
+const connectionsCount = computed(
+  () => communityStore.incomingRequests.length + communityStore.connectedStudents.length,
+)
 
-// Filtre Descopera
+// Filtre si sortare Descopera
 type FacultyFilter = 'all' | 'mine' | FacultyId | 'other'
+type StudentSortMode = 'match' | 'common' | 'name'
+
+const searchQuery = ref('')
 const selectedFacultyFilter = ref<FacultyFilter>('all')
 const selectedInterestFilter = ref<string>('all')
+const sortMode = ref<StudentSortMode>('match')
 
-const facultyFilterChips: { value: FacultyFilter; label: string }[] = [
+const facultyFilterOptions: { value: FacultyFilter; label: string }[] = [
   { value: 'all', label: 'Toate' },
   { value: 'mine', label: 'Facultatea mea' },
   { value: 'fmi', label: 'FMI' },
@@ -46,8 +49,60 @@ const facultyFilterChips: { value: FacultyFilter; label: string }[] = [
   { value: 'other', label: 'Altele' },
 ]
 
+const interestFilterOptions: { value: string; label: string }[] = [
+  { value: 'all', label: 'Toate' },
+  ...INTEREST_CATALOG.map((interest) => ({ value: interest, label: interest })),
+]
+
+const sortOptions: { value: StudentSortMode; label: string }[] = [
+  { value: 'match', label: 'Compatibilitate' },
+  { value: 'common', label: 'Interese comune' },
+  { value: 'name', label: 'Nume A-Z' },
+]
+
+const activeFilterCount = computed(
+  () =>
+    (selectedFacultyFilter.value !== 'all' ? 1 : 0) +
+    (selectedInterestFilter.value !== 'all' ? 1 : 0),
+)
+
+const filterTriggerLabel = computed(() => {
+  if (activeFilterCount.value === 0) return 'Filtrează'
+  if (activeFilterCount.value === 2) return 'Filtrează (2)'
+  if (selectedFacultyFilter.value !== 'all') {
+    return (
+      facultyFilterOptions.find((opt) => opt.value === selectedFacultyFilter.value)?.label ??
+      'Filtrează'
+    )
+  }
+  return selectedInterestFilter.value
+})
+
+const hasActiveFilters = computed(
+  () => activeFilterCount.value > 0 || searchQuery.value.trim().length > 0,
+)
+
+function resetDropdownFilters() {
+  selectedFacultyFilter.value = 'all'
+  selectedInterestFilter.value = 'all'
+}
+
+function resetFilters() {
+  resetDropdownFilters()
+  searchQuery.value = ''
+}
+
+function getMatchScore(student: StudentPeer, myFaculty: FacultyId): number {
+  return (
+    student.matchScore ??
+    ((student.facultyId === myFaculty ? 10 : 0) + communityStore.getCommonInterests(student).length)
+  )
+}
+
 const filteredStudents = computed(() => {
   const myFaculty = communityStore.myProfile?.facultyId ?? 'fmi'
+  const q = searchQuery.value.trim().toLowerCase()
+
   const list = communityStore.students.filter((student) => {
     if (selectedFacultyFilter.value === 'mine' && student.facultyId !== myFaculty) {
       return false
@@ -65,18 +120,150 @@ const filteredStudents = computed(() => {
     ) {
       return false
     }
-    return true
+    if (!q) return true
+    return (
+      student.name.toLowerCase().includes(q) ||
+      student.facultyLabel.toLowerCase().includes(q) ||
+      student.specialization.toLowerCase().includes(q) ||
+      student.bio.toLowerCase().includes(q) ||
+      student.favoriteSpot.toLowerCase().includes(q) ||
+      student.lookingFor.toLowerCase().includes(q) ||
+      student.interests.some((interest) => interest.toLowerCase().includes(q))
+    )
   })
 
   return [...list].sort((a, b) => {
-    const scoreA =
-      a.matchScore ??
-      ((a.facultyId === myFaculty ? 10 : 0) + communityStore.getCommonInterests(a).length)
-    const scoreB =
-      b.matchScore ??
-      ((b.facultyId === myFaculty ? 10 : 0) + communityStore.getCommonInterests(b).length)
-    return scoreB - scoreA
+    if (sortMode.value === 'name') {
+      return a.name.localeCompare(b.name, 'ro')
+    }
+    if (sortMode.value === 'common') {
+      const commonDiff =
+        communityStore.getCommonInterests(b).length - communityStore.getCommonInterests(a).length
+      if (commonDiff !== 0) return commonDiff
+      return getMatchScore(b, myFaculty) - getMatchScore(a, myFaculty)
+    }
+    return getMatchScore(b, myFaculty) - getMatchScore(a, myFaculty)
   })
+})
+
+const summaryText = computed(() => {
+  const n = filteredStudents.value.length
+  if (n === 0) return 'niciun student găsit'
+  return n === 1 ? '1 student compatibil' : `${n} studenți compatibili`
+})
+
+// Popover teleportat pentru filtre (Facultate + Interes)
+const isFilterOpen = ref(false)
+const dropdownBarRef = ref<HTMLDivElement | null>(null)
+const filterTriggerRef = ref<HTMLButtonElement | null>(null)
+const filterPopoverRef = ref<HTMLDivElement | null>(null)
+const filterPopoverStyle = ref<Record<string, string>>({})
+
+function updateFilterPopoverPosition() {
+  const trigger = filterTriggerRef.value
+  if (!trigger) return
+
+  const triggerRect = trigger.getBoundingClientRect()
+  const barRect = dropdownBarRef.value?.getBoundingClientRect() ?? triggerRect
+  const vw = window.innerWidth
+  const vh = window.innerHeight
+  const margin = 12
+  const gap = 6
+
+  const width = Math.min(barRect.width, vw - margin * 2)
+  const maxLeft = Math.max(margin, vw - margin - width)
+  const left = Math.min(Math.max(margin, barRect.left), maxLeft)
+
+  const spaceBelow = vh - triggerRect.bottom - margin - gap
+  const spaceAbove = triggerRect.top - margin - gap
+  const openUp = spaceBelow < 200 && spaceAbove > spaceBelow
+  const maxHeight = Math.max(180, Math.min(380, openUp ? spaceAbove : spaceBelow))
+
+  const style: Record<string, string> = {
+    position: 'fixed',
+    zIndex: '1500',
+    width: `${width}px`,
+    left: `${left}px`,
+    maxHeight: `${maxHeight}px`,
+  }
+
+  if (openUp) {
+    style.bottom = `${Math.max(margin, vh - triggerRect.top + gap)}px`
+  } else {
+    style.top = `${Math.min(vh - margin, triggerRect.bottom + gap)}px`
+  }
+
+  filterPopoverStyle.value = style
+}
+
+function handleFilterPointerDown(event: PointerEvent) {
+  const target = event.target as Node | null
+  if (!target) return
+  if (filterTriggerRef.value?.contains(target) || filterPopoverRef.value?.contains(target)) return
+  closeFilterPopover()
+}
+
+function handleFilterKeyDown(event: KeyboardEvent) {
+  if (event.key === 'Escape') {
+    closeFilterPopover()
+    filterTriggerRef.value?.focus()
+  }
+}
+
+function handleFilterScroll(event: Event) {
+  const target = event.target as Node | null
+  if (target && filterPopoverRef.value?.contains(target)) return
+  closeFilterPopover()
+}
+
+function handleFilterResize() {
+  closeFilterPopover()
+}
+
+function attachFilterListeners() {
+  document.addEventListener('pointerdown', handleFilterPointerDown)
+  document.addEventListener('keydown', handleFilterKeyDown)
+  window.addEventListener('scroll', handleFilterScroll, true)
+  window.addEventListener('resize', handleFilterResize)
+}
+
+function detachFilterListeners() {
+  document.removeEventListener('pointerdown', handleFilterPointerDown)
+  document.removeEventListener('keydown', handleFilterKeyDown)
+  window.removeEventListener('scroll', handleFilterScroll, true)
+  window.removeEventListener('resize', handleFilterResize)
+}
+
+function openFilterPopover() {
+  updateFilterPopoverPosition()
+  isFilterOpen.value = true
+  attachFilterListeners()
+  nextTick(() => {
+    updateFilterPopoverPosition()
+  })
+}
+
+function closeFilterPopover() {
+  if (!isFilterOpen.value) return
+  isFilterOpen.value = false
+  detachFilterListeners()
+}
+
+function toggleFilterPopover() {
+  if (isFilterOpen.value) {
+    closeFilterPopover()
+  } else {
+    openFilterPopover()
+  }
+}
+
+watch(activeTab, () => {
+  closeFilterPopover()
+})
+
+onUnmounted(() => {
+  detachFilterListeners()
+  document.removeEventListener('keydown', handleChatKeyDown)
 })
 
 function isCommonInterest(interest: string): boolean {
@@ -86,7 +273,7 @@ function isCommonInterest(interest: string): boolean {
 function getLastMessagePreview(studentId: string): string {
   const msgs = communityStore.messagesByStudentId[studentId]
   if (!msgs || msgs.length === 0) {
-    return 'Niciun mesaj inca. Saluta-l!'
+    return 'Niciun mesaj încă. Salută-l!'
   }
   const last = msgs[msgs.length - 1]
   if (!last) return ''
@@ -127,6 +314,20 @@ const activeChatPeerId = ref<string | null>(null)
 const chatInput = ref('')
 const chatScrollRef = ref<HTMLDivElement | null>(null)
 
+function handleChatKeyDown(event: KeyboardEvent) {
+  if (event.key === 'Escape') {
+    activeChatPeerId.value = null
+  }
+}
+
+watch(activeChatPeerId, (peerId) => {
+  if (peerId) {
+    document.addEventListener('keydown', handleChatKeyDown)
+  } else {
+    document.removeEventListener('keydown', handleChatKeyDown)
+  }
+})
+
 const activeChatPeer = computed<StudentPeer | null>(() =>
   activeChatPeerId.value
     ? communityStore.students.find((s) => s.id === activeChatPeerId.value) ?? null
@@ -138,12 +339,6 @@ const activeChatMessages = computed(() =>
     ? communityStore.messagesByStudentId[activeChatPeerId.value] ?? []
     : [],
 )
-
-const quickReplies = [
-  'Mergem la o cafea intre cursuri?',
-  'Esti pe la facultate azi?',
-  'Ne vedem la o sesiune de invatat?',
-]
 
 async function openChat(peerId: string) {
   activeChatPeerId.value = peerId
@@ -158,15 +353,13 @@ async function openChat(peerId: string) {
   })
 }
 
-async function sendChatMessage(textOverride?: string) {
+async function sendChatMessage() {
   if (!activeChatPeerId.value) return
-  const msg = (textOverride ?? chatInput.value).trim()
+  const msg = chatInput.value.trim()
   if (!msg) return
   try {
     await communityStore.sendMessage(activeChatPeerId.value, msg)
-    if (!textOverride) {
-      chatInput.value = ''
-    }
+    chatInput.value = ''
   } catch (err) {
     actionError.value = err instanceof Error ? err.message : 'Mesajul nu a putut fi trimis.'
   }
@@ -193,72 +386,185 @@ watch(
 <template>
   <div class="page">
     <header class="page-header">
-      <div class="header-top">
-        <div>
-          <h1 class="main-title">Studenti UBB</h1>
-          <p class="subtitle">Cunoaste colegi dupa facultate si interese</p>
-        </div>
-      </div>
+      <h1 class="main-title">Studenți</h1>
 
-      <div class="tabs-wrapper">
-        <AppSegmented v-model="activeTab" :options="tabOptions" />
-      </div>
+      <nav class="page-tabs" role="tablist" aria-label="Secțiuni studenți">
+        <button
+          type="button"
+          role="tab"
+          class="page-tab"
+          :class="{ active: activeTab === 'discover' }"
+          :aria-selected="activeTab === 'discover'"
+          @click="activeTab = 'discover'"
+        >
+          <span>Descoperă</span>
+        </button>
+
+        <button
+          type="button"
+          role="tab"
+          class="page-tab"
+          :class="{ active: activeTab === 'connections' }"
+          :aria-selected="activeTab === 'connections'"
+          @click="activeTab = 'connections'"
+        >
+          <span>Conexiuni</span>
+          <span
+            v-if="connectionsCount > 0"
+            class="tab-count"
+            :class="{ highlight: incomingCount > 0 }"
+          >
+            {{ connectionsCount }}
+          </span>
+        </button>
+      </nav>
     </header>
 
     <!-- Stare incarcare / eroare -->
-    <AppCard v-if="communityStore.isLoading && !communityStore.isLoaded" class="empty-state">
-      <Users :size="28" :stroke-width="1.75" class="muted-icon" />
-      <p class="empty-title">Se incarca comunitatea...</p>
-      <p class="empty-text">Preluam profilul si colegii din backend.</p>
-    </AppCard>
+    <div v-if="communityStore.isLoading && !communityStore.isLoaded" class="empty-plain">
+      <Users :size="28" :stroke-width="1.7" class="muted-icon" />
+      <p class="empty-title">Se încarcă comunitatea...</p>
+      <p class="empty-text">Preluăm profilul și colegii disponibili.</p>
+    </div>
 
-    <AppCard v-else-if="communityStore.error && !communityStore.isLoaded" class="empty-state">
-      <Users :size="28" :stroke-width="1.75" class="muted-icon" />
-      <p class="empty-title">Nu am putut incarca comunitatea</p>
+    <div v-else-if="communityStore.error && !communityStore.isLoaded" class="empty-plain">
+      <Users :size="28" :stroke-width="1.7" class="muted-icon" />
+      <p class="empty-title">Nu am putut încărca comunitatea</p>
       <p class="empty-text">{{ communityStore.error }}</p>
-      <AppButton variant="primary" class="compact-btn" @click="communityStore.fetchAll(true)">
-        Reincearca
+      <AppButton variant="primary" size="sm" class="empty-action-btn" @click="communityStore.fetchAll(true)">
+        Reîncearcă
       </AppButton>
-    </AppCard>
+    </div>
 
     <!-- TAB 1: DESCOPERA -->
     <template v-else-if="activeTab === 'discover'">
-      <div class="filters-section">
-        <div class="chip-row">
-          <AppChip
-            v-for="fac in facultyFilterChips"
-            :key="fac.value"
-            :active="selectedFacultyFilter === fac.value"
-            @click="selectedFacultyFilter = fac.value"
+      <div class="controls-stack">
+        <div class="search-shell">
+          <Search :size="16" :stroke-width="2.2" class="muted-icon" />
+          <input
+            v-model="searchQuery"
+            type="text"
+            class="search-input"
+            placeholder="Caută coleg, specializare, interes..."
+          />
+          <button
+            v-if="searchQuery"
+            type="button"
+            class="clear-btn"
+            aria-label="Șterge căutarea"
+            @click="searchQuery = ''"
           >
-            {{ fac.label }}
-          </AppChip>
+            <X :size="14" />
+          </button>
         </div>
 
-        <div class="chip-row secondary-chips">
-          <AppChip
-            :active="selectedInterestFilter === 'all'"
-            class="mini-chip"
-            @click="selectedInterestFilter = 'all'"
+        <div ref="dropdownBarRef" class="dropdown-bar">
+          <button
+            ref="filterTriggerRef"
+            type="button"
+            class="filter-trigger"
+            :class="{ active: isFilterOpen || activeFilterCount > 0 }"
+            :aria-expanded="isFilterOpen"
+            aria-haspopup="dialog"
+            aria-label="Filtrează studenții"
+            @click="toggleFilterPopover"
           >
-            Toate interesele
-          </AppChip>
-          <AppChip
-            v-for="interest in INTEREST_CATALOG"
-            :key="interest"
-            :active="selectedInterestFilter === interest"
-            class="mini-chip"
-            @click="selectedInterestFilter = interest"
+            <SlidersHorizontal :size="14" :stroke-width="2.2" />
+            <span class="trigger-label">{{ filterTriggerLabel }}</span>
+            <ChevronDown
+              :size="15"
+              :stroke-width="2.2"
+              class="trigger-chevron"
+              :class="{ open: isFilterOpen }"
+            />
+          </button>
+
+          <AppDropdown
+            v-model="sortMode"
+            :options="sortOptions"
+            :active="sortMode !== 'match'"
+            align="right"
+            aria-label="Sortează studenții"
           >
-            {{ interest }}
-          </AppChip>
+            <template #icon>
+              <ArrowUpDown :size="14" :stroke-width="2.2" />
+            </template>
+          </AppDropdown>
         </div>
       </div>
+
+      <Teleport to="body">
+        <div
+          v-if="isFilterOpen"
+          ref="filterPopoverRef"
+          class="filter-popover"
+          :style="filterPopoverStyle"
+          role="dialog"
+          aria-label="Filtre studenți"
+        >
+          <div class="filter-group">
+            <div class="filter-group-header">
+              <span class="filter-group-title">Facultate</span>
+              <button
+                v-if="activeFilterCount > 0"
+                type="button"
+                class="filter-clear-link"
+                @click="resetDropdownFilters"
+              >
+                Resetează
+              </button>
+            </div>
+            <div class="filter-options-wrap">
+              <button
+                v-for="fac in facultyFilterOptions"
+                :key="fac.value"
+                type="button"
+                class="filter-option-pill"
+                :class="{ selected: selectedFacultyFilter === fac.value }"
+                @click="selectedFacultyFilter = fac.value"
+              >
+                {{ fac.label }}
+              </button>
+            </div>
+          </div>
+
+          <div class="filter-divider" />
+
+          <div class="filter-group">
+            <div class="filter-group-header">
+              <span class="filter-group-title">Interes</span>
+            </div>
+            <div class="filter-options-wrap">
+              <button
+                v-for="opt in interestFilterOptions"
+                :key="opt.value"
+                type="button"
+                class="filter-option-pill"
+                :class="{ selected: selectedInterestFilter === opt.value }"
+                @click="selectedInterestFilter = opt.value"
+              >
+                {{ opt.label }}
+              </button>
+            </div>
+          </div>
+        </div>
+      </Teleport>
 
       <div class="list-summary">
-        <span>{{ filteredStudents.length }} studenti compatibili</span>
-        <span v-if="actionError" class="inline-error">{{ actionError }}</span>
+        <span>{{ summaryText }}</span>
+        <button
+          v-if="hasActiveFilters"
+          type="button"
+          class="reset-filters-btn"
+          @click="resetFilters"
+        >
+          Resetează
+        </button>
+        <span v-else-if="actionError" class="inline-error">{{ actionError }}</span>
       </div>
+      <p v-if="actionError && hasActiveFilters" class="inline-error summary-error-below">
+        {{ actionError }}
+      </p>
 
       <div v-if="filteredStudents.length" class="students-list">
         <AppCard
@@ -289,7 +595,6 @@ watch(
             <AppBadge
               v-if="communityStore.getCommonInterests(student).length > 0"
               variant="course"
-              dot
             >
               {{ communityStore.getCommonInterests(student).length }} interese comune
             </AppBadge>
@@ -315,7 +620,7 @@ watch(
 
           <div class="student-actions">
             <template v-if="student.status === 'connected'">
-              <AppBadge variant="live" dot>Conectat</AppBadge>
+              <AppBadge variant="live">Conectat</AppBadge>
               <AppButton variant="secondary" class="compact-btn" @click="openChat(student.id)">
                 <MessageCircle :size="14" :stroke-width="2.2" />
                 <span>Mesaj</span>
@@ -329,7 +634,7 @@ watch(
                 @click="handleAcceptRequest(student.id)"
               >
                 <Check :size="14" :stroke-width="2.5" />
-                <span>Accepta cererea</span>
+                <span>Acceptă cererea</span>
               </AppButton>
             </template>
 
@@ -339,7 +644,7 @@ watch(
                 class="compact-btn"
                 @click="handleRemoveConnection(student.id)"
               >
-                <span>Cerere trimisa • Anuleaza</span>
+                <span>Cerere trimisă · Anulează</span>
               </AppButton>
             </template>
 
@@ -350,29 +655,41 @@ watch(
                 @click="handleSendRequest(student.id)"
               >
                 <UserPlus :size="14" :stroke-width="2.3" />
-                <span>Conecteaza-te</span>
+                <span>Conectează-te</span>
               </AppButton>
             </template>
           </div>
         </AppCard>
       </div>
 
-      <AppCard v-else class="empty-state">
-        <Users :size="28" :stroke-width="1.75" class="muted-icon" />
+      <div v-else class="empty-plain">
+        <Users :size="28" :stroke-width="1.7" class="muted-icon" />
         <p class="empty-title">Niciun student pe aceste filtre</p>
-        <p class="empty-text">Schimba facultatea sau interesul pentru a vedea mai multi colegi.</p>
-      </AppCard>
+        <p class="empty-text">Schimbă facultatea sau interesul pentru a vedea mai multi colegi.</p>
+        <AppButton
+          v-if="hasActiveFilters"
+          variant="secondary"
+          size="sm"
+          class="empty-action-btn"
+          @click="resetFilters"
+        >
+          Resetează filtrele
+        </AppButton>
+      </div>
     </template>
 
     <!-- TAB 2: CONEXIUNI -->
     <template v-else>
       <section v-if="communityStore.incomingRequests.length" class="conn-section">
-        <h2 class="section-heading">Cereri primite ({{ communityStore.incomingRequests.length }})</h2>
+        <div class="conn-section-header">
+          <h2 class="section-label">Cereri primite</h2>
+          <span class="section-count">{{ communityStore.incomingRequests.length }}</span>
+        </div>
         <div class="students-list">
           <AppCard
             v-for="req in communityStore.incomingRequests"
             :key="req.id"
-            accent="bus"
+            accent="seminar"
             class="student-card"
           >
             <div class="student-header">
@@ -395,14 +712,14 @@ watch(
                 @click="handleAcceptRequest(req.id)"
               >
                 <Check :size="14" :stroke-width="2.5" />
-                <span>Accepta</span>
+                <span>Acceptă</span>
               </AppButton>
               <AppButton
                 variant="outline"
                 class="compact-btn"
                 @click="handleRemoveConnection(req.id)"
               >
-                <span>Ignora</span>
+                <span>Ignoră</span>
               </AppButton>
             </div>
           </AppCard>
@@ -410,7 +727,10 @@ watch(
       </section>
 
       <section class="conn-section">
-        <h2 class="section-heading">Colegi conectati ({{ communityStore.connectedStudents.length }})</h2>
+        <div class="conn-section-header">
+          <h2 class="section-label">Colegi conectați</h2>
+          <span class="section-count">{{ communityStore.connectedStudents.length }}</span>
+        </div>
         <div v-if="communityStore.connectedStudents.length" class="students-list">
           <AppCard
             v-for="peer in communityStore.connectedStudents"
@@ -438,15 +758,26 @@ watch(
             </div>
           </AppCard>
         </div>
-        <AppCard v-else class="empty-state">
-          <UserCheck :size="26" :stroke-width="1.75" class="muted-icon" />
-          <p class="empty-title">Inca nu ai conexiuni</p>
-          <p class="empty-text">Trimite o cerere din tab-ul Descopera sau accepta cererile primite.</p>
-        </AppCard>
+        <div v-else class="empty-plain">
+          <UserCheck :size="26" :stroke-width="1.7" class="muted-icon" />
+          <p class="empty-title">Încă nu ai conexiuni</p>
+          <p class="empty-text">Trimite o cerere din tab-ul Descoperă sau acceptă cererile primite.</p>
+          <AppButton
+            variant="secondary"
+            size="sm"
+            class="empty-action-btn"
+            @click="activeTab = 'discover'"
+          >
+            Descoperă colegi
+          </AppButton>
+        </div>
       </section>
 
       <section v-if="communityStore.pendingRequests.length" class="conn-section">
-        <h2 class="section-heading">Cereri trimise ({{ communityStore.pendingRequests.length }})</h2>
+        <div class="conn-section-header">
+          <h2 class="section-label">Cereri trimise</h2>
+          <span class="section-count">{{ communityStore.pendingRequests.length }}</span>
+        </div>
         <div class="students-list">
           <AppCard
             v-for="pend in communityStore.pendingRequests"
@@ -462,14 +793,14 @@ watch(
               </div>
               <div class="conn-info">
                 <h3 class="student-name">{{ pend.name }}</h3>
-                <p class="student-faculty">{{ pend.facultyLabel }} • In asteptare</p>
+                <p class="student-faculty">{{ pend.facultyLabel }} • În așteptare</p>
               </div>
               <AppButton
                 variant="outline"
                 class="compact-btn"
                 @click="handleRemoveConnection(pend.id)"
               >
-                <span>Anuleaza</span>
+                <span>Anulează</span>
               </AppButton>
             </div>
           </AppCard>
@@ -478,79 +809,69 @@ watch(
     </template>
 
     <!-- Modala Chat -->
-    <div
-      v-if="activeChatPeer"
-      class="modal-backdrop"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Conversatie student"
-      @click.self="activeChatPeerId = null"
-    >
-      <div class="chat-sheet">
-        <div class="chat-header">
-          <div class="chat-peer-info">
-            <div
-              class="avatar-circle small"
-              :style="{ backgroundColor: activeChatPeer.avatarBg, color: activeChatPeer.avatarColor }"
+    <Teleport to="body">
+      <div
+        v-if="activeChatPeer"
+        class="modal-backdrop"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Conversație student"
+        @click.self="activeChatPeerId = null"
+      >
+        <div class="chat-sheet">
+          <div class="chat-header">
+            <div class="chat-peer-info">
+              <div
+                class="avatar-circle small"
+                :style="{ backgroundColor: activeChatPeer.avatarBg, color: activeChatPeer.avatarColor }"
+              >
+                {{ activeChatPeer.initials }}
+              </div>
+              <div>
+                <h2 class="chat-peer-name">{{ activeChatPeer.name }}</h2>
+                <p class="chat-peer-sub">
+                  {{ activeChatPeer.facultyLabel }} • {{ activeChatPeer.specialization }}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              class="modal-close-btn"
+              aria-label="Închide chat"
+              @click="activeChatPeerId = null"
             >
-              {{ activeChatPeer.initials }}
-            </div>
-            <div>
-              <h2 class="chat-peer-name">{{ activeChatPeer.name }}</h2>
-              <p class="chat-peer-sub">
-                {{ activeChatPeer.facultyLabel }} • {{ activeChatPeer.specialization }}
-              </p>
+              <X :size="18" />
+            </button>
+          </div>
+
+          <div ref="chatScrollRef" class="chat-messages">
+            <div
+              v-for="msg in activeChatMessages"
+              :key="msg.id"
+              class="chat-bubble-row"
+              :class="msg.sender"
+            >
+              <div class="chat-bubble" :class="msg.sender">
+                <p class="chat-text">{{ msg.text }}</p>
+                <span class="chat-time">{{ msg.timestamp }}</span>
+              </div>
             </div>
           </div>
-          <button
-            type="button"
-            class="modal-close-btn"
-            aria-label="Inchide chat"
-            @click="activeChatPeerId = null"
-          >
-            <X :size="18" />
-          </button>
-        </div>
 
-        <div ref="chatScrollRef" class="chat-messages">
-          <div
-            v-for="msg in activeChatMessages"
-            :key="msg.id"
-            class="chat-bubble-row"
-            :class="msg.sender"
-          >
-            <div class="chat-bubble" :class="msg.sender">
-              <p class="chat-text">{{ msg.text }}</p>
-              <span class="chat-time">{{ msg.timestamp }}</span>
-            </div>
-          </div>
+          <form class="chat-input-form" @submit.prevent="sendChatMessage">
+            <input
+              v-model="chatInput"
+              type="text"
+              class="chat-input"
+              placeholder="Scrie un mesaj..."
+            />
+            <button type="submit" class="chat-send-btn" aria-label="Trimite mesaj">
+              <Send :size="15" :stroke-width="2.3" />
+            </button>
+          </form>
         </div>
-
-        <div class="quick-replies">
-          <button
-            v-for="qr in quickReplies"
-            :key="qr"
-            type="button"
-            class="quick-reply-chip"
-            @click="sendChatMessage(qr)"
-          >
-            {{ qr }}
-          </button>
-        </div>
-
-        <form class="chat-input-form" @submit.prevent="sendChatMessage()">
-          <input
-            v-model="chatInput"
-            type="text"
-            class="chat-input"
-            placeholder="Scrie un mesaj..."
-          />
-          <button type="submit" class="chat-send-btn" aria-label="Trimite mesaj">
-            <Send :size="15" :stroke-width="2.3" />
-          </button>
-        </form>
       </div>
-    </div>
+    </Teleport>
   </div>
 </template>
 
@@ -559,63 +880,319 @@ watch(
   max-width: 580px;
   margin: 0 auto;
   padding: 18px 16px;
-  padding-bottom: 104px;
+  padding-bottom: calc(104px + var(--safe-bottom));
 }
 
 .page-header {
-  margin-bottom: 12px;
-}
-
-.header-top {
   display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
+  flex-direction: column;
   gap: 12px;
+  border-bottom: 1px solid var(--color-border);
+  margin-bottom: 14px;
 }
 
 .main-title {
-  font-size: 1.35rem;
+  font-size: 1.4rem;
   font-weight: 800;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.025em;
   color: var(--color-text-main);
   line-height: 1.2;
 }
 
-.subtitle {
-  font-size: 0.8rem;
+.page-tabs {
+  display: flex;
+  align-items: center;
+  gap: 22px;
+}
+
+.page-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 2px 2px 10px;
+  border: none;
+  background: transparent;
   color: var(--color-text-muted);
-  margin-top: 2px;
-  font-weight: 500;
+  font-family: inherit;
+  font-size: 0.88rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: color 0.15s ease;
 }
 
-.tabs-wrapper {
-  margin-top: 12px;
+@media (hover: hover) {
+  .page-tab:hover:not(.active) {
+    color: var(--color-text-secondary);
+  }
 }
 
-.filters-section {
+.page-tab.active {
+  color: var(--color-text-main);
+  font-weight: 700;
+}
+
+.page-tab.active::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--color-text-main);
+}
+
+.tab-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: var(--radius-full);
+  background: var(--color-surface-hover);
+  border: 1px solid var(--color-border);
+  color: var(--color-text-secondary);
+  font-size: 0.7rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.tab-count.highlight {
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+  color: var(--color-text-inverse);
+}
+
+.controls-stack {
   display: flex;
   flex-direction: column;
   gap: 8px;
   margin-bottom: 12px;
 }
 
-.chip-row {
+.search-shell {
+  width: 100%;
+  min-height: 40px;
   display: flex;
+  align-items: center;
   gap: 8px;
-  margin: 0 -16px;
-  padding: 2px 16px;
-  overflow-x: auto;
-  scrollbar-width: none;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: 6px 10px 6px 12px;
+  box-shadow: var(--shadow-subtle);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
-.chip-row::-webkit-scrollbar {
-  display: none;
+.search-shell:focus-within {
+  border-color: var(--color-border-dark);
+  box-shadow: 0 0 0 2px var(--color-selected-bg);
 }
 
-.mini-chip {
+.search-input {
+  flex: 1;
+  border: none;
+  background: none;
+  outline: none;
+  font-size: 0.82rem;
+  color: var(--color-text-main);
+  min-width: 0;
+}
+
+.clear-btn {
+  width: 30px;
+  height: 30px;
+  border: none;
+  background: none;
+  color: var(--color-text-muted);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-full);
+  flex-shrink: 0;
+}
+
+.dropdown-bar {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.filter-trigger {
+  width: 100%;
+  min-height: 40px;
+  padding: 8px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text-secondary);
+  font-family: inherit;
+  font-size: 0.84rem;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+  box-shadow: var(--shadow-subtle);
+  transition: transform 0.12s ease, background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.filter-trigger:active {
+  transform: scale(0.98);
+}
+
+@media (hover: hover) {
+  .filter-trigger:hover {
+    border-color: var(--color-border-dark);
+    color: var(--color-text-main);
+  }
+}
+
+.filter-trigger.active {
+  border-color: var(--color-border-dark);
+  color: var(--color-text-main);
+  background: var(--color-surface-hover);
+}
+
+.trigger-label {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.trigger-chevron {
+  color: var(--color-text-muted);
+  flex-shrink: 0;
+  transition: transform 0.18s ease;
+}
+
+.trigger-chevron.open {
+  transform: rotate(180deg);
+}
+
+.filter-popover {
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-floating);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.filter-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.filter-group-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.filter-group-title {
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--color-text-muted);
+}
+
+.filter-clear-link {
+  border: none;
+  background: none;
+  padding: 0;
+  font-family: inherit;
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .filter-clear-link:hover {
+    color: var(--color-text-main);
+  }
+}
+
+.filter-options-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.filter-option-pill {
   min-height: 32px;
-  padding: 5px 12px;
+  padding: 5px 11px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--color-border);
+  background: var(--color-bg);
+  color: var(--color-text-secondary);
+  font-family: inherit;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: transform 0.12s ease, background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.filter-option-pill:active {
+  transform: scale(0.96);
+}
+
+@media (hover: hover) {
+  .filter-option-pill:hover:not(.selected) {
+    border-color: var(--color-border-dark);
+    color: var(--color-text-main);
+  }
+}
+
+.filter-option-pill.selected {
+  background: var(--color-primary);
+  color: var(--color-text-inverse);
+  border-color: var(--color-primary);
+}
+
+.filter-divider {
+  height: 1px;
+  background: var(--color-border-subtle);
+}
+
+.reset-filters-btn {
+  border: none;
+  background: transparent;
+  padding: 0;
+  color: var(--color-text-secondary);
+  font-family: inherit;
   font-size: 0.76rem;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+@media (hover: hover) {
+  .reset-filters-btn:hover {
+    color: var(--color-text-main);
+  }
+}
+
+.summary-error-below {
+  font-size: 0.76rem;
+  margin: -4px 2px 10px;
 }
 
 .list-summary {
@@ -642,6 +1219,9 @@ watch(
 }
 
 .student-card {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
   padding: 14px 16px;
 }
 
@@ -662,6 +1242,12 @@ watch(
   font-size: 0.9rem;
   font-weight: 800;
   flex-shrink: 0;
+}
+
+:global(:root[data-theme='dark']) .avatar-circle {
+  background-color: #242424 !important;
+  color: #f5f5f5 !important;
+  border: 1px solid #383838;
 }
 
 .avatar-circle.small {
@@ -743,6 +1329,7 @@ watch(
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  margin-top: auto;
   padding-top: 10px;
   border-top: 1px solid var(--color-border-subtle);
 }
@@ -758,15 +1345,32 @@ watch(
   margin-bottom: 18px;
 }
 
-.section-heading {
-  font-size: 0.92rem;
-  font-weight: 800;
-  color: var(--color-text-main);
+.conn-section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   margin-bottom: 10px;
   padding: 0 2px;
 }
 
+.section-label {
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--color-text-muted);
+}
+
+.section-count {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--color-text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
 .conn-row {
+  flex: 1;
   display: flex;
   align-items: center;
   gap: 12px;
@@ -791,13 +1395,17 @@ watch(
   flex-shrink: 0;
 }
 
-.empty-state {
+.empty-plain {
   display: flex;
   flex-direction: column;
   align-items: center;
   text-align: center;
   gap: 6px;
-  padding: 28px 20px;
+  padding: 36px 20px;
+}
+
+.empty-action-btn {
+  margin-top: 8px;
 }
 
 .empty-title {
@@ -809,14 +1417,14 @@ watch(
 .empty-text {
   font-size: 0.8rem;
   color: var(--color-text-muted);
-  max-width: 260px;
+  max-width: 280px;
 }
 
 /* Chat Modal */
 .modal-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(15, 23, 42, 0.45);
+  background: var(--backdrop-bg);
   backdrop-filter: blur(4px);
   display: flex;
   align-items: flex-end;
@@ -875,13 +1483,14 @@ watch(
   border: none;
   background: var(--color-surface-hover);
   color: var(--color-text-secondary);
-  width: 32px;
-  height: 32px;
+  width: 36px;
+  height: 36px;
   border-radius: var(--radius-full);
   display: flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
+  flex-shrink: 0;
 }
 
 .chat-messages {
@@ -935,31 +1544,6 @@ watch(
   font-variant-numeric: tabular-nums;
 }
 
-.quick-replies {
-  display: flex;
-  gap: 6px;
-  padding: 6px 12px;
-  overflow-x: auto;
-  scrollbar-width: none;
-  border-top: 1px solid var(--color-border-subtle);
-}
-
-.quick-replies::-webkit-scrollbar {
-  display: none;
-}
-
-.quick-reply-chip {
-  border: 1px solid var(--color-border);
-  background: var(--color-bg);
-  color: var(--color-text-secondary);
-  border-radius: var(--radius-full);
-  padding: 5px 10px;
-  font-size: 0.72rem;
-  font-weight: 600;
-  white-space: nowrap;
-  cursor: pointer;
-}
-
 .chat-input-form {
   display: flex;
   gap: 8px;
@@ -990,5 +1574,112 @@ watch(
   align-items: center;
   justify-content: center;
   cursor: pointer;
+  flex-shrink: 0;
+}
+
+@media (max-width: 600px) {
+  .search-shell {
+    min-height: 42px;
+    padding: 6px 10px 6px 12px;
+  }
+
+  .search-input {
+    font-size: 16px;
+  }
+
+  .filter-trigger {
+    min-height: 42px;
+  }
+
+  .modal-backdrop {
+    padding: 0;
+  }
+
+  .chat-sheet {
+    max-width: 100%;
+    height: 86dvh;
+    max-height: none;
+    border-radius: 22px 22px 0 0;
+  }
+
+  .chat-input-form {
+    padding: 10px 12px calc(12px + var(--safe-bottom));
+  }
+
+  .chat-input {
+    min-height: 42px;
+    font-size: 16px;
+  }
+
+  .chat-send-btn {
+    width: 42px;
+    height: 42px;
+  }
+}
+
+@media (max-width: 520px) {
+  .student-actions :deep(.app-btn) {
+    flex: 1;
+  }
+
+  .student-actions:has(.app-badge) :deep(.app-btn) {
+    flex: 0 0 auto;
+  }
+}
+
+@media (min-width: 900px) {
+  .page {
+    max-width: 1080px;
+    padding: 28px 32px 48px;
+  }
+
+  .page-header {
+    flex-direction: row;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 16px;
+    margin-bottom: 18px;
+  }
+
+  .main-title {
+    font-size: 1.6rem;
+    padding-bottom: 12px;
+  }
+
+  .page-tab {
+    padding: 4px 2px 13px;
+    font-size: 0.9rem;
+  }
+
+  .controls-stack {
+    flex-direction: row;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 14px;
+  }
+
+  .search-shell {
+    flex: 1;
+    min-width: 240px;
+  }
+
+  .dropdown-bar {
+    flex: 0 0 320px;
+  }
+
+  .students-list {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-auto-rows: 1fr;
+    gap: 14px;
+    align-items: stretch;
+  }
+
+  .student-bio {
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
 }
 </style>
